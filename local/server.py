@@ -34,6 +34,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "app")
 TOOLS = os.path.join(HERE, "tools", "cs_auto")
 UPLOAD_DIR = os.path.join(HERE, "업로드")
+REPORT_DIR = os.path.join(HERE, "보고서")
+TEMPLATE_DIR = os.path.join(REPORT_DIR, "틀")
+REPORT_PY = os.path.join(HERE, "tools", "report", "make_report.py")
 ROOT = os.path.join(HERE, "storage")
 LOCK = threading.Lock()
 
@@ -212,6 +215,8 @@ class H(BaseHTTPRequestHandler):
             return self.chat()
         if path == "/api/tools/cs-auto":
             return self.cs_auto(method, q)
+        if path == "/api/tools/report":
+            return self.report(method, q)
         if path.startswith("/api/"):
             return self.send(404, {"error": "없는 API"})
         if method != "GET":
@@ -354,6 +359,40 @@ class H(BaseHTTPRequestHandler):
         subprocess.Popen(f'cmd /k "{line}"', cwd=TOOLS, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
         return self.send(200, {"ok": True, "message": f"새 명령 창에서 {'점검' if b.get('mode') == 'check' else '실행'}을 시작했습니다. 그 창을 보세요."})
 
+    def report(self, method, q):
+        r"""월 결과 보고서: 보고서\틀 의 전 달 보고서 + 저장 폴더 R.result@YYYYMM.json → 보고서\YYMMDD_M월_공동물류원가배분결과.xlsx"""
+        os.makedirs(TEMPLATE_DIR, exist_ok=True)
+        tpls = sorted((f for f in os.listdir(TEMPLATE_DIR) if f.lower().endswith(".xlsx") and not f.startswith("~$")),
+                      key=lambda f: os.path.getmtime(os.path.join(TEMPLATE_DIR, f)), reverse=True)
+        files = sorted((f for f in os.listdir(REPORT_DIR) if f.lower().endswith(".xlsx")), reverse=True)
+        if method == "GET" and q.get("file"):
+            name = os.path.basename(q["file"])
+            f = os.path.join(REPORT_DIR, name)
+            if not os.path.isfile(f):
+                return self.send(404, {"error": "없음"})
+            with open(f, "rb") as fh:
+                return self.send(200, fh.read(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"content-disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
+        if method == "GET":
+            return self.send(200, {"ok": True, "templates": tpls, "files": files[:10], "dir": REPORT_DIR})
+        if method != "POST":
+            return self.send(405, {"ok": False, "message": "지원 안 함"})
+        b = json.loads(self.body() or b"{}")
+        month = b.get("month", "")
+        if not re.match(r"^\d{4}-\d{2}$", month):
+            return self.send(400, {"ok": False, "message": "기준월이 이상합니다."})
+        if not tpls:
+            return self.send(400, {"ok": False, "message": f"틀(전 달 보고서 xlsx)이 없습니다. {TEMPLATE_DIR} 에 넣으세요."})
+        data = os.path.join(ROOT, enc(f"R.result@{month.replace('-', '')}") + ".json")
+        if not os.path.isfile(data):
+            return self.send(400, {"ok": False, "message": f"{month} 결과가 없습니다. 「월별 결과 비교 › 자료 넣기」에서 먼저 넣으세요."})
+        r = subprocess.run([sys.executable, REPORT_PY, "--template", os.path.join(TEMPLATE_DIR, tpls[0]), "--data", data, "--month", month, "--out", REPORT_DIR],
+                           capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PYTHONUTF8="1"))
+        if r.returncode != 0:
+            return self.send(500, {"ok": False, "message": (r.stderr or r.stdout)[-800:]})
+        lines = r.stdout.strip().splitlines()
+        return self.send(200, {"ok": True, "file": os.path.basename(lines[0]), "notes": lines[1:], "template": tpls[0]})
+
     def do_GET(self):
         self.route("GET")
 
@@ -380,6 +419,7 @@ def main():
     ROOT = os.path.abspath(a.storage)
     os.makedirs(ROOT, exist_ok=True)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
+    os.makedirs(TEMPLATE_DIR, exist_ok=True)
     if not os.path.isfile(os.path.join(APP, "index.html")):
         sys.exit(f"화면 파일이 없습니다: {APP}")
     srv = ThreadingHTTPServer((a.host, a.port), H)

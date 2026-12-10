@@ -36,6 +36,8 @@ for (const f of fs.readdirSync(path.join(root, 'local'))) {
   fs.cpSync(path.join(root, 'local', f), path.join(pkg, f), { recursive: true });
 }
 fs.cpSync(path.join(root, 'tools', 'cs_auto'), path.join(pkg, 'tools', 'cs_auto'), { recursive: true, filter: (s) => !/[\\/](logs|__pycache__)([\\/]|$)/.test(s) && !s.endsWith('.deps_ok') });
+fs.cpSync(path.join(root, 'tools', 'report'), path.join(pkg, 'tools', 'report'), { recursive: true, filter: (s) => !/__pycache__/.test(s) });
+fs.mkdirSync(path.join(pkg, '보고서', '틀'), { recursive: true });
 const k = fs.readFileSync(path.join(root, 'src', 'lib', 'knowledge.ts'), 'utf8').match(/export const KNOWLEDGE = `([\s\S]*?)`;/);
 fs.writeFileSync(path.join(pkg, 'knowledge.txt'), k ? k[1].trim() : '');
 fs.mkdirSync(path.join(pkg, 'storage'), { recursive: true });
