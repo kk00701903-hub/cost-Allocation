@@ -434,3 +434,13 @@
   - EXCEL 6행 = 앱이 만든 202611_간선비업로드.xlsx와 같음(화성 48,620,000 / 경산 9,023,477 / 김해1 24,806,600, 권역간 −·권역내 +).
   - 손익생성 합계 194,942,731과 1원 차이(배분 끝수 처리로 보임).
 - 간선비 › 부서간조정: 24행, 합계 0. 김해운영2팀 4행(−13,275,000 / −1,263,180 / −9,486,835 / −52,980,000)은 종합정보에서도 생성이력이 빈칸 → 보고서의 빈 이력은 보고서 문제가 아님.
+
+## 2026-12-11 — 설치형 exe (PWA 대신)
+
+- 요청: 파이썬을 쓰니 PWA 말고 install 기반 exe 로.
+- `local/launcher.py`(새): exe 시작점. 서버 켜고 브라우저 열기, 이미 켜져 있으면 화면만. `--tool cs_auto|report|selftest` 로 도구 실행(설치판엔 파이썬이 없으므로 exe 가 대신 돌림), `--no-browser`.
+- `local/server.py`: exe 로 돌 때 설치 폴더 기준으로 경로 잡기(FROZEN), cs_auto·보고서 실행을 `tool_cmd()` 로(파이썬판은 그대로 python 스크립트).
+- `installer/build_exe.py`(새): PyInstaller 로 CostAlloc.exe(파이썬·pywinauto·openpyxl·pillow 포함) → 화면·도구와 합침 → selftest → Inno Setup 으로 설치 파일.
+- `installer/cost-alloc.iss`(새): 관리자 권한 없이 `%LOCALAPPDATA%\공동물류원가배분` 에 설치. 바탕화면·시작 메뉴 바로가기, 선택: 윈도우 시작 때 서버 자동 실행. 제거해도 storage·업로드·보고서는 남김. 설치·제거 때 켜진 서버는 끔.
+- `installer/사용법.txt`(새), `.github/workflows/build-exe.yml`(새): Windows 러너에서 빌드 + 서버 응답 점검 → 릴리스 「exe-latest」에 CostAlloc_Setup.exe.
+- 클라우드(리눅스)에서는 Windows exe 를 못 만들어 GitHub Actions 로 빌드함. PC 에서 직접 만들려면 `npm run build:local` 후 `python installer\build_exe.py`(PyInstaller·Inno Setup 필요).
