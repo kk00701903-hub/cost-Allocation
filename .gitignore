@@ -13,3 +13,5 @@ Thumbs.db
 *.log
 .vercel
 coverage
+
+dist-local/
