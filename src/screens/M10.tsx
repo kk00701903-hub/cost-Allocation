@@ -7,7 +7,7 @@ import { useApp } from '../lib/store';
 import type { Col, Row } from '../lib/types';
 import * as C from './cols';
 import { activeRules, dropSummary, partition } from '../lib/exclude';
-import { adjustRows, deptAdjust, deptAlloc, delivBasisFromM03, delivBasisFromTrips, routesFromTransfer, routesFromTrips, shipperAlloc, systemFromTrips, trunkPnl, uploadToInput, T_ITEMS, pools } from '../calc/trunk';
+import { adjustRows, deptAdjust, deptAlloc, delivBasisFromM03, delivBasisFromTrips, routesFromTransfer, routesFromTrips, shipperAlloc, systemFromTrips, trunkPnl, uploadFileRows, uploadToInput, T_ITEMS, pools } from '../calc/trunk';
 import { amountsOf, deptCode, deptName, DEPTS, masterKey } from '../lib/judge';
 import { exportRows, readTrips } from '../lib/excel';
 import { n, s, stamp, sum, sumCol, ymDash } from '../lib/util';
@@ -145,7 +145,7 @@ export default function M10() {
   const downloadUpload = () => {
     const up = ed.rows;
     if (!up.length) { app.say('간선비업로드 행이 없습니다. [권역조정 계산]을 먼저 하세요.'); return; }
-    exportRows(C.M10_UPLOAD_FILE, up, `${month}_간선비업로드.xlsx`, '간선비업로드');
+    exportRows(C.M10_UPLOAD_FILE, uploadFileRows(up), `${month}_간선비업로드.xlsx`, 'Sheet1');
     app.say(`간선비 업로드 파일 ${up.length}행을 내려받았습니다.`);
   };
 
@@ -228,7 +228,7 @@ export default function M10() {
         { label: 'SYSTEM\n운행집계', onClick: sysFromTrips, tabs: ['input'], added: true, title: '운행실적 간선 운행으로 SYSTEM 행 다시 만들기' },
         { label: '운행실적\n올리기', onClick: () => tripFile.current?.click(), tabs: ['judge', 'upload'], added: true, title: 'SCE 화주별 운행실적관리에서 내려받은 엑셀·CSV' },
         { label: '확인필요\nSCE권역 적용', onClick: applySceZone, tabs: ['judge'], added: true, title: '확인필요 운행을 SCE 권역구분(상차지권역·하차지권역) 값으로 정하기' },
-        { label: '업로드 파일\n내려받기', onClick: downloadUpload, tabs: ['upload'], added: true, title: '종합정보 간선비 업로드용 엑셀(이력 열 없이)' },
+        { label: '업로드 파일\n내려받기', onClick: downloadUpload, tabs: ['upload'], added: true, title: '종합정보 간선비 업로드 양식(실적년월·부서·비용구분·이고구분·금액 5열)' },
       ]}
       onQuery={() => { ed.reset(); app.say('1개의 테이블이 조회되었습니다.'); }}
       onNew={isEdit && tab !== 'upload' ? () => ed.add(tab === 'input' ? { 실적월: `${ymDash(month)}-01`, 비용구분: '간선비', 이고구분: '권역간', 생성구분: 'EXCEL' } : { 기준월: `${ymDash(month)}-01`, 화주: '9005', 화주명: '3PL공통', 부문: '3PL부문', 사업영역: '12213', 중구분: 'K21', 배분여부: 'N' }) : undefined}
