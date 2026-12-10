@@ -295,3 +295,47 @@
 - 9월 원천 대조: 이고 물동량 175,649/175,649 · 운송비 13,858/13,858 · 일반배송비 143,170/143,215(합계 같음) · 배송비배분 536/536 · 배송비 손익 1,924/1,925 · 간선비 화주별 248/254 · 노무비 작업량 509/730 · 산출재고(전 화주, 엄격) 55,464/55,595 · 가토미작 산출재고 152/152·보관비 물동량 136/136 · 보관비 C/D CBM 87/105 화주, 보관 CBM 15/105 화주
 - 원가 합계는 모든 메뉴에서 종합정보와 같음(운송비·일반배송비·배송비배분·간선비·노무비·일반관리비)
 - 행 단위로 남은 차이는 2차 요청 3건(제품 마스터, 3380 기초재고, 노무비 조인 확인) 받으면 풀 예정
+
+## 2026-10-27 — Claude Code(PC)에서 이어서 하도록 준비
+- 새 파일: `CLAUDE.md`(작업 규칙·명령·구조), `docs/인수인계_ClaudeCode_2026-10-27.md`(상태·다음 할 일·확정 규칙·자료 위치)
+- 저장소 밖 `C:\Develop\cost\recon\` 에 대사 도구 배치: build_m03.py · chain.ts · cmp.py · cmp_stock.py · baseline(종합정보 값·입력 gz 16개, 17MB) · ref(프로시저·SQL 원문 3개) · README
+  - build_m03.py를 새로 씀: 배송 물동량 CSV 2개 → 1,511,504행, 배송CBM 합계 27,939.182706605713748 (종합정보 SQL 값과 소수 끝자리까지 같음). 예전 작업본은 CBM을 반올림해 저장했었음.
+  - 클라우드에서 PC와 같은 폴더 모양으로 처음부터 돌려 확인: 위 대사 숫자 그대로 나옴.
+- 발견: 예전 대조 스크립트가 간선비 부서별 생성(deptAlloc)에 센터표를 안 넘겨 162/443으로 나왔음. 화면과 같은 인자로 돌리면 **205/443**. (앱 코드는 원래 넘기고 있어 고칠 것 없음)
+
+## 2026-10-29 — 추가자료 요청서에 프로시저 원문 2건 추가
+- `C:\Develop\cost\추가자료요청_202609_최종.xlsx` 시트 「2차 요청(10-19)」에 4·5번 추가(상태: 요청)
+  - 4. 산출 재고 조회 [생성] 버튼이 실행하는 프로시저 원문 — 산출재고 규칙 확인용
+  - 5. 보관비 배분 조회 [원가배분] 버튼이 실행하는 프로시저 원문(보관비 물동량 부분 포함) — 온도·단위CBM 출처, 재고일수 규칙 확인용
+- 3번 SQL ② 아래에 ORA-00918이 나면 ORDER_TYPE → B.ORDER_TYPE 으로 바꾸라는 안내 한 줄 추가
+- 같은 날: 요청서에 「요청 상세(10-29)」 시트 추가 — 5건마다 왜 필요함·어디서·조건·필요한 열·받는 방법(파일 이름 예)·받은 뒤 할 일·결과 읽는 법, 프로시저 이름 찾는 조회 SQL(ALL_SOURCE) 포함. 급한 순서 3 → 1 → 2 → 5 → 4.
+
+## 2026-11-24 — AI 도우미 설정 화면(CA-S01) 추가: ChatGPT 키 입력
+- 메뉴 「설정 › AI 도우미 설정」 새로 만듦. AI 도우미 머리줄에 [설정] 버튼도 달아 바로 열림.
+  - 사용할 AI(ChatGPT / Claude) 고르기, API 키(가림·보기), 모델(추천 목록 + 직접 입력), [저장] [연결 테스트] [키 지우기]
+  - 연결 테스트는 모델 목록만 불러 봄(요금 거의 없음). 키가 틀리면 401/403 안내, 모델이 목록에 없으면 알려 줌.
+- 키 저장 위치
+  - 로컬 서버(npm run start / start-local.bat): 저장 폴더의 `secret/ai.json`. 화면에는 앞 5자…뒤 4자만 다시 보임. 업무 표용 /api/kv 로는 이 파일을 읽을 수 없음(하위 폴더라 닿지 않음) → 브라우저로 키가 돌아가지 않음.
+  - 정적 배포(cost.core4i.com): 그 브라우저 localStorage(`cost-alloc-secret:ai`)에만 저장, 브라우저가 AI 서비스에 바로 요청.
+  - 순서: 설정 화면 저장값 → 없으면 `.env.local`(AI_PROVIDER, OPENAI_API_KEY, OPENAI_MODEL, ANTHROPIC_API_KEY, ANTHROPIC_MODEL). 기존 ANTHROPIC_API_KEY 방식은 그대로 동작.
+- 새 파일: `src/lib/ai.ts`, `src/app/api/ai-settings/route.ts`, `src/app/api/ai-settings/_secret.ts`, `src/screens/S01.tsx`
+- 고친 파일: `src/app/api/chat/route.ts`(Claude 전용 → 설정에 따라 ChatGPT/Claude), `src/ui/Chat.tsx`(설정 버튼·사용 중 AI 표시·정적 배포에서 키 있으면 직접 호출), `src/ui/Shell.tsx`(메뉴 「설정」 묶음), `src/app/globals.css`(설정 화면 스타일), `env-example.txt`, `README.md`
+- 확인: 타입 검사 0 / 단위 테스트 19/19 / 운영 빌드 성공 / 정적 빌드(build:pages) 성공
+  - 가짜 OpenAI 서버로 확인: 키 없을 때 안내, 저장 후 가린 키만 조회됨, secret/ai.json 외 다른 곳에 키 없음, 연결 테스트 성공·401·모델 없음, 대화 답이 스트림으로 옴(Bearer 키 전달 확인)
+  - 화면 확인: AI 도우미 [설정] → 설정 화면, AI 바꾸면 기본 모델 바뀜, 머리줄에 「ChatGPT gpt-4.1」 표시, 정적 빌드에서 브라우저 저장 확인
+- 주의: ChatGPT 유료 구독(Plus 등)과 OpenAI API 요금은 별개. platform.openai.com 에서 API 키를 만들고 결제 수단을 등록해야 함. 같은 서버를 쓰는 사람은 모두 같은 키를 씀.
+
+## 2026-11-24 15:30 — chrome-devtools MCP 연결 시도
+- 구글 크롬 팀의 `chrome-devtools-mcp`(npm, 확인 시점 1.13.0, Node 20.19 이상 필요)를 Claude Code에 등록하려 했으나, 원격 도구로는 `.mcp.json`을 쓰는 것이 막혀 있어 파일을 못 만듦(보안 정책). 사용자가 PC에서 직접 등록해야 함.
+- 이 프로젝트만: cost-alloc 폴더에서 `claude mcp add chrome-devtools --scope project -- cmd /c npx -y chrome-devtools-mcp@latest` (→ `.mcp.json` 생김, Cursor 커밋 대상)
+- 모든 프로젝트: `claude mcp add chrome-devtools --scope user -- cmd /c npx -y chrome-devtools-mcp@latest`
+- 확인: Claude Code에서 `/mcp` → chrome-devtools connected. 쓰면 Claude가 크롬을 열어 http://localhost:3100 화면 확인·콘솔 오류·네트워크·성능 측정 가능.
+
+## 2026-12-10 16:45 — 새 PC 폴더 C:\dev\cost 로 소스 옮김
+- 이 PC(jpn013394-1)에는 예전 C:\Develop\cost 가 없어, 클라우드 작업본(2026-11-24 PC에서 받아 온 최신본)으로 채움.
+- `cost-alloc`: GitHub `kk00701903-hub/cost-Allocation` 을 clone(마지막 커밋 319495b, 10-20) 한 뒤 최신본을 덮어씀 → git 이력 유지, 10-20 이후 바뀐 것은 커밋 안 된 변경으로 남음(수정 15, 새 파일 5: CLAUDE.md, 인수인계 문서, AI 도우미 설정 S01·ai.ts·api/ai-settings). Cursor에서 확인 후 커밋하면 됨.
+  - .git/config 의 filemode 를 false 로 바꿈(Windows에서 파일 권한 차이로 전 파일이 바뀐 것처럼 보이는 것 방지).
+- 함께 옮김: `trunk-adjust`(간선비 조정 앱), `recon`(대사 도구·기준값 gz·프로시저 SQL), `추가자료요청_202609_최종.xlsx`(10-29판)
+- 옮기지 않음: node_modules·.next·out(다시 만들면 됨), `.env.local`(키 — 이 PC에서 새로 넣거나 「AI 도우미 설정」 화면 사용), storage 데이터 폴더, 원천 CSV(배송·이고 물동량)
+- 주의: 문서·recon 스크립트 일부에 예전 경로 `C:\Develop\cost` 가 적혀 있음(안 고침).
+- 정리용: 처음 clone 실패로 생긴 폴더와 옮길 때 쓴 묶음 파일(cost_bundle.tgz)은 `C:\dev\cost\_to_delete` 에 있음 → 지워도 됨.
