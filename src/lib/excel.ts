@@ -72,9 +72,25 @@ export async function readRows(file: File, cols: Col[]): Promise<{ rows: Row[]; 
  * 운행실적 파일 열기. 엑셀(xlsx·xls)은 그대로, CSV·TXT(쉼표 또는 탭 구분)는 글자 인코딩(UTF-8 / 한글 Windows CP949)을 알아서 맞춘다.
  * CSV는 값을 글자 그대로 읽는다(사업자번호·관리번호가 숫자·날짜로 바뀌지 않게).
  */
+/**
+ * 시트 범위를 실제 셀로 다시 잡는다. SCE 「화주별 운행실적관리」 엑셀은 범위 표시(dimension)가 A1:C1 로 잘못 적혀 있어
+ * 그대로 읽으면 머리글 3칸만 보인다(2026-11 파일: 실제 106,897행 × 55열).
+ */
+function fixRef(ws: XLSX.WorkSheet) {
+  const rows = (Array.isArray(ws) ? ws : (ws as unknown as { '!data'?: unknown[][] })['!data']) as unknown[][] | undefined;
+  if (!rows?.length) return;
+  let mc = 0;
+  for (const r of rows) if (r && r.length > mc) mc = r.length;
+  if (mc) ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: mc - 1 } });
+}
+
 async function openBook(file: File): Promise<XLSX.WorkBook> {
   const buf = await file.arrayBuffer();
-  if (!/\.(csv|txt|tsv)$/i.test(file.name)) return XLSX.read(buf, { type: 'array', dense: true, cellFormula: false });
+  if (!/\.(csv|txt|tsv)$/i.test(file.name)) {
+    const wb = XLSX.read(buf, { type: 'array', dense: true, cellFormula: false });
+    wb.SheetNames.forEach((n) => fixRef(wb.Sheets[n]));
+    return wb;
+  }
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); }
   text = text.replace(/^\uFEFF/, '');
@@ -87,7 +103,14 @@ async function openBook(file: File): Promise<XLSX.WorkBook> {
  * 화주별 운행실적(SCE) 엑셀·CSV → 운행 목록. 기존 간선비 작업 엑셀의 '1 STEP' 시트나
  * SCE 「화주별 운행실적관리」에서 내려받은 원본(월·배송일·부서·실행부서·…·상차지권역·하차지권역·권역구분) 모두 머리글로 찾는다.
  */
-export async function readTrips(file: File, onStep: (m: string) => void): Promise<{ trips: Trip[]; month: string; sheet: string }> {
+/**
+ * 공동물류 원가배분 대상 사업영역. SCE 원본은 회사 전체 운행(수배송·물류대행·마트 배송 등)이라 이 둘만 남긴다.
+ * 근거: 9월 내장 운행실적 91,756건이 정확히 이 두 사업영역이었고, 11월 원본(106,895건)에 같은 조건을 걸면
+ * 부서·실행부서 구성이 9월과 같아진다(93,640건). 리테일운영팀·남양주·중부 등 부서코드 없는 팀도 이 조건에서 빠진다.
+ */
+export const COST_BIZ = ['유통물류사업', '공동물류(네트워크)'];
+
+export async function readTrips(file: File, onStep: (m: string) => void): Promise<{ trips: Trip[]; month: string; sheet: string; dropped: Record<string, number> }> {
   onStep('파일 읽는 중…');
   const wb = await openBook(file);
   onStep('운행실적 시트 찾는 중…');
@@ -103,13 +126,17 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
       if (typeof v === 'number') { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : ''; }
       const m = s(v).match(/(\d{4})-?(\d{2})-?(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : s(v);
     };
-    const trips: Trip[] = []; const months = new Map<string, number>();
+    const trips: Trip[] = []; const months = new Map<string, number>(); const dropped: Record<string, number> = {};
+    const bizOk = new Set(COST_BIZ);
     for (let i = 1; i < aoa.length; i++) {
       const r = aoa[i]; if (!r || !S(r, '관리화주ID') && !S(r, '상차지명')) continue;
       if (ix('기준월') >= 0 && (r[ix('기준월')] === null || r[ix('기준월')] === '')) continue;
+      if (ix('사업영역') >= 0 && !bizOk.has(S(r, '사업영역'))) { const b = S(r, '사업영역') || '(빈 값)'; dropped[b] = (dropped[b] ?? 0) + 1; continue; }
       const date = D(r[ix('배송일')]);
-      // SCE 원본은 「월」(2026-11) 열이 있다 → 그 값을 기준월로, 없으면 배송일로
-      const ym = (ix('월') >= 0 && /^\d{4}-?\d{2}/.test(S(r, '월')) ? S(r, '월') : date).replace(/-/g, '').slice(0, 6);
+      // SCE 원본은 「기준월」(엑셀 날짜 2026-11-01) 또는 「월」(2026-11) 열이 있다 → 그 값을 기준월로, 없으면 배송일로
+      const mk = ix('기준월') >= 0 ? '기준월' : ix('월') >= 0 ? '월' : '';
+      const mv = mk ? D(r[ix(mk)]) : '';
+      const ym = (/^\d{4}-?\d{2}/.test(mv) ? mv : date).replace(/-/g, '').slice(0, 6);
       months.set(ym, (months.get(ym) ?? 0) + 1);
       trips.push({
         id: trips.length, date, bizDept: S(r, '부서'), dept: S(r, '실행부서'), shipperId: S(r, '관리화주ID'), shipper: S(r, '관리화주명'), turn: N(r, '회전'),
@@ -120,7 +147,7 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
       });
     }
     const month = [...months].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
-    return { trips, month, sheet: sn };
+    return { trips, month, sheet: sn, dropped };
   }
   throw new Error('관리화주ID·상차지명·하차지명·실행부서 열이 있는 시트가 없습니다.');
 }

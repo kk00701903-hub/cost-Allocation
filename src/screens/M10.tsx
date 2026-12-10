@@ -115,11 +115,13 @@ export default function M10() {
   });
   // ---------- SCE 운행실적 → 권역판정 → 간선비 업로드 파일 (2026-12-10 추가) ----------
   const importTrips = (f: File) => app.run('운행실적 올리기', async () => {
-    const { trips: t, month: m, sheet } = await readTrips(f, (x) => app.say(x));
-    if (!t.length) { app.say('운행 행이 없습니다.'); return; }
+    const { trips: t, month: m, sheet, dropped } = await readTrips(f, (x) => app.say(x));
+    if (!t.length) { app.say('공동물류 원가배분 대상(사업영역 유통물류사업·공동물류(네트워크)) 운행이 없습니다.'); return; }
+    const dn = Object.values(dropped).reduce((x, y) => x + y, 0);
+    if (dn) app.say(`사업영역이 공동물류 원가배분 대상이 아닌 ${dn.toLocaleString()}건은 뺐습니다: ${Object.entries(dropped).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(', ')}`);
     if (m && m !== month && !window.confirm(`파일은 ${ymDash(m)} 운행입니다. 지금 기준월은 ${ymDash(month)}입니다.\n기준월을 ${ymDash(m)}로 바꾼 뒤 다시 올리는 것을 권합니다. 그래도 ${ymDash(month)}로 넣을까요?`)) return;
-    await app.setTrips(t, `${f.name} [${sheet}] ${t.length.toLocaleString()}건`);
-    app.say(`운행실적 ${t.length.toLocaleString()}건을 올렸습니다. 운행 권역판정 탭에서 노란 행(확인필요)을 정한 뒤 간선비업로드 탭에서 [권역조정 계산]을 누르세요.`);
+    await app.setTrips(t, `${f.name} [${sheet}] ${t.length.toLocaleString()}건${dn ? ` (대상 외 ${dn.toLocaleString()}건 제외)` : ''}`);
+    app.say(`운행실적 ${t.length.toLocaleString()}건을 올렸습니다${dn ? `(대상 외 ${dn.toLocaleString()}건 제외)` : ''}. 운행 권역판정 탭에서 노란 행(확인필요)을 정한 뒤 간선비업로드 탭에서 [권역조정 계산]을 누르세요.`);
     setTab('judge');
   });
   /** 판정 칸을 바꾸면 같은 화주·상차지·하차지 운행 전부에 적용(판정 마스터에 추가) */

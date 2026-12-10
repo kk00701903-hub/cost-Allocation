@@ -12,6 +12,13 @@ const SAMPLE = `월	배송일	부서	실행부서	사업자번호	화주ID	화�
 `;
 
 describe('SCE 화주별 운행실적관리 원본 → 권역판정 → 간선비업로드', () => {
+  it('사업영역이 공동물류 원가배분 대상이 아닌 행은 뺀다', async () => {
+    const lines = SAMPLE.trimEnd().split('\n');
+    const body = [...lines, lines[1].replace('\t유통물류사업\t', '\t수배송\t')].join('\n');
+    const { trips, dropped } = await readTrips(new File([body], 'sce.txt'), () => {});
+    expect(trips.length).toBe(3);
+    expect(dropped).toEqual({ 수배송: 1 });
+  });
   for (const [nm, body] of [['sce.txt', SAMPLE], ['sce.csv', SAMPLE.replace(/\t/g, ',')]] as const) it(nm, async () => {
     const { trips, month } = await readTrips(new File([body], nm), () => {});
     expect(month).toBe('202611');
