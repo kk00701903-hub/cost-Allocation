@@ -29,9 +29,9 @@ jobs:
       - run: npm test
       - run: npm run build:local
       - run: python -m pip install pyinstaller -r tools/cs_auto/requirements.txt
-      - name: Inno Setup
+      - name: NSIS
         run: |
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
       - run: python installer/build_exe.py
         env:
           PYTHONUTF8: '1'

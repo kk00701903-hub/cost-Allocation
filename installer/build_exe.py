@@ -7,9 +7,10 @@ r"""
 하는 일
   1) local\launcher.py + server.py 를 PyInstaller 로 묶음(파이썬·pywinauto·openpyxl·pillow 포함) → CostAlloc.exe
   2) 화면(app)·도구(tools)·knowledge.txt 와 합쳐 dist-exe\stage 에 모음, --tool selftest 로 점검
-  3) Inno Setup(ISCC) 으로 설치 파일을 만듦 (관리자 권한 필요 없음, 사용자 폴더에 설치)
+  3) NSIS(makensis) 로 설치 파일을 만듦 (관리자 권한 필요 없음, 사용자 폴더에 설치)
 
-필요: pip install pyinstaller -r tools\cs_auto\requirements.txt, Inno Setup 6 (ISCC.exe)
+필요: pip install pyinstaller -r tools\cs_auto\requirements.txt, NSIS 3 (makensis.exe, 무료·zlib 라이선스)
+(Inno Setup 6.7 은 「Non-commercial use only」라 회사 업무용으로 NSIS 를 씀)
 """
 import datetime as dt
 import glob
@@ -32,14 +33,13 @@ def run(cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
 
 
-def find_iscc():
-    for c in [shutil.which("iscc"), shutil.which("ISCC"),
-              os.path.expandvars(r"%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"),
-              os.path.expandvars(r"%ProgramFiles%\Inno Setup 6\ISCC.exe"),
-              os.path.expandvars(r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe")]:
+def find_makensis():
+    for c in [shutil.which("makensis"),
+              os.path.expandvars(r"%ProgramFiles(x86)%\NSIS\makensis.exe"),
+              os.path.expandvars(r"%ProgramFiles%\NSIS\makensis.exe")]:
         if c and os.path.isfile(c):
             return c
-    sys.exit("Inno Setup 6(ISCC.exe)을 찾지 못했습니다. https://jrsoftware.org 에서 설치하세요.")
+    sys.exit("NSIS(makensis.exe)를 찾지 못했습니다. https://nsis.sourceforge.io 에서 설치하세요.")
 
 
 def main():
@@ -84,7 +84,7 @@ def main():
         sys.exit("selftest 실패")
 
     # 3) 설치 파일
-    run([find_iscc(), f"/DSrc={STAGE}", f"/DVer={ver}.{build}", f"/DOutDir={OUT}", os.path.join(ROOT, "installer", "cost-alloc.iss")])
+    run([find_makensis(), "/INPUTCHARSET", "UTF8", f"/DSRC={STAGE}", f"/DVER={ver}.{build}", f"/DDISTDIR={OUT}", os.path.join(ROOT, "installer", "cost-alloc.nsi")])
     print("만듦:", *glob.glob(os.path.join(OUT, "*.exe")))
 
 
