@@ -68,10 +68,28 @@ export async function readRows(file: File, cols: Col[]): Promise<{ rows: Row[]; 
   return { rows, matched, missing: cols.map((c) => c.k).filter((k) => !matched.includes(k)), sheet: best.sheet };
 }
 
-/** 화주별 운행실적(SCE) 엑셀 → 운행 목록. 기존 간선비 작업 엑셀의 '1 STEP' 시트나 SCE 원본 모두 머리글로 찾는다. */
+/**
+ * 운행실적 파일 열기. 엑셀(xlsx·xls)은 그대로, CSV·TXT(쉼표 또는 탭 구분)는 글자 인코딩(UTF-8 / 한글 Windows CP949)을 알아서 맞춘다.
+ * CSV는 값을 글자 그대로 읽는다(사업자번호·관리번호가 숫자·날짜로 바뀌지 않게).
+ */
+async function openBook(file: File): Promise<XLSX.WorkBook> {
+  const buf = await file.arrayBuffer();
+  if (!/\.(csv|txt|tsv)$/i.test(file.name)) return XLSX.read(buf, { type: 'array', dense: true, cellFormula: false });
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); }
+  text = text.replace(/^\uFEFF/, '');
+  const first = text.slice(0, text.indexOf('\n') >>> 0);
+  const tab = (first.match(/\t/g) ?? []).length > (first.match(/,/g) ?? []).length;
+  return XLSX.read(text, { type: 'string', dense: true, raw: true, FS: tab ? '\t' : ',' });
+}
+
+/**
+ * 화주별 운행실적(SCE) 엑셀·CSV → 운행 목록. 기존 간선비 작업 엑셀의 '1 STEP' 시트나
+ * SCE 「화주별 운행실적관리」에서 내려받은 원본(월·배송일·부서·실행부서·…·상차지권역·하차지권역·권역구분) 모두 머리글로 찾는다.
+ */
 export async function readTrips(file: File, onStep: (m: string) => void): Promise<{ trips: Trip[]; month: string; sheet: string }> {
   onStep('파일 읽는 중…');
-  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', dense: true, cellFormula: false });
+  const wb = await openBook(file);
   onStep('운행실적 시트 찾는 중…');
   const need = ['관리화주ID', '상차지명', '하차지명', '실행부서'];
   for (const sn of wb.SheetNames) {
@@ -81,7 +99,7 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
     const ix = (k: string) => head.indexOf(k);
     const S = (r: (string | number | null)[], k: string) => (ix(k) < 0 ? '' : s(r[ix(k)]).replace(/\r\n/g, '\n'));
     const N = (r: (string | number | null)[], k: string) => (ix(k) < 0 ? 0 : Math.round(n(r[ix(k)])));
-    const D = (v: unknown) => {
+    const D = (v: unknown): string => {
       if (typeof v === 'number') { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : ''; }
       const m = s(v).match(/(\d{4})-?(\d{2})-?(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : s(v);
     };
@@ -90,7 +108,9 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
       const r = aoa[i]; if (!r || !S(r, '관리화주ID') && !S(r, '상차지명')) continue;
       if (ix('기준월') >= 0 && (r[ix('기준월')] === null || r[ix('기준월')] === '')) continue;
       const date = D(r[ix('배송일')]);
-      const ym = date.replace(/-/g, '').slice(0, 6); months.set(ym, (months.get(ym) ?? 0) + 1);
+      // SCE 원본은 「월」(2026-11) 열이 있다 → 그 값을 기준월로, 없으면 배송일로
+      const ym = (ix('월') >= 0 && /^\d{4}-?\d{2}/.test(S(r, '월')) ? S(r, '월') : date).replace(/-/g, '').slice(0, 6);
+      months.set(ym, (months.get(ym) ?? 0) + 1);
       trips.push({
         id: trips.length, date, bizDept: S(r, '부서'), dept: S(r, '실행부서'), shipperId: S(r, '관리화주ID'), shipper: S(r, '관리화주명'), turn: N(r, '회전'),
         carId: S(r, '차량ID'), carNo: S(r, '차량번호'), carKind: S(r, '차종구분'), carType: S(r, '차량구분'), carrier: S(r, '운송사'), item: S(r, '품목'),
