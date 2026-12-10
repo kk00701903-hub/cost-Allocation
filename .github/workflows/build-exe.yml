@@ -1,0 +1,61 @@
+name: Build Windows installer (exe)
+
+# 설치형 exe(공동물류원가배분_설치_x.exe)를 Windows 러너에서 만든다.
+# 결과: Actions 아티팩트 + 릴리스 「exe-latest」(CostAlloc_Setup.exe)
+on:
+  push:
+    branches: [claude/sce-trunk-upload, main]
+    paths: ['installer/**', 'local/**', 'tools/**', 'src/**', 'public/**', 'scripts/build-local.mjs', 'package.json', '.github/workflows/build-exe.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:local
+      - run: python -m pip install pyinstaller -r tools/cs_auto/requirements.txt
+      - name: Inno Setup
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - run: python installer/build_exe.py
+        env:
+          PYTHONUTF8: '1'
+      - name: Smoke test (서버 켜고 화면 응답 확인)
+        run: |
+          $p = Start-Process -FilePath dist-exe/stage/CostAlloc.exe -ArgumentList '--no-browser','--port','3199' -PassThru
+          Start-Sleep -Seconds 6
+          $r = Invoke-WebRequest http://localhost:3199/ -UseBasicParsing
+          $k = Invoke-WebRequest http://localhost:3199/api/kv -UseBasicParsing
+          Stop-Process -Id $p.Id -Force
+          if ($r.StatusCode -ne 200 -or $k.StatusCode -ne 200) { throw "server smoke failed" }
+          "ok $($r.StatusCode) $($k.Content.Substring(0, [Math]::Min(120, $k.Content.Length)))"
+      - name: Rename
+        run: |
+          $f = Get-ChildItem dist-exe/*.exe | Select-Object -First 1
+          Copy-Item $f.FullName dist-exe/CostAlloc_Setup.exe
+          "built $($f.Name) $([Math]::Round($f.Length/1MB,1)) MB"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CostAlloc_Setup
+          path: dist-exe/CostAlloc_Setup.exe
+      - name: Release exe-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete exe-latest --yes --cleanup-tag 2>$null
+          gh release create exe-latest dist-exe/CostAlloc_Setup.exe --prerelease --target $env:GITHUB_SHA --title "설치형 exe (최신 빌드)" --notes "공동물류 원가배분 설치 파일. $env:GITHUB_SHA"

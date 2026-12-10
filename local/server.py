@@ -30,7 +30,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, "frozen", False)  # 설치형 exe(PyInstaller)로 돌 때
+HERE = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 APP = os.path.join(HERE, "app")
 TOOLS = os.path.join(HERE, "tools", "cs_auto")
 UPLOAD_DIR = os.path.join(HERE, "업로드")
@@ -44,6 +45,11 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
+
+
+def tool_cmd(script, name):
+    """도구 스크립트 실행 명령. exe 설치판은 파이썬이 없으므로 exe 자신에게 「--tool 이름」으로 맡긴다."""
+    return [sys.executable, "--tool", name] if FROZEN else [sys.executable, script]
 
 
 def enc(key):  # JS encodeURIComponent 과 같게
@@ -349,7 +355,7 @@ class H(BaseHTTPRequestHandler):
         up = (b.get("upload") or upload_default(month)).strip().strip('"')
         if "upload" in steps and not os.path.isfile(up):
             return self.send(400, {"ok": False, "message": f"업로드 파일이 없습니다: {up}"})
-        args = [sys.executable, os.path.join(TOOLS, "cs_auto.py"), "--month", month, "--steps", ",".join(steps)]
+        args = tool_cmd(os.path.join(TOOLS, "cs_auto.py"), "cs_auto") + ["--month", month, "--steps", ",".join(steps)]
         if "upload" in steps:
             args += ["--upload", up]
         if b.get("mode") == "check":
@@ -386,7 +392,7 @@ class H(BaseHTTPRequestHandler):
         data = os.path.join(ROOT, enc(f"R.result@{month.replace('-', '')}") + ".json")
         if not os.path.isfile(data):
             return self.send(400, {"ok": False, "message": f"{month} 결과가 없습니다. 「월별 결과 비교 › 자료 넣기」에서 먼저 넣으세요."})
-        r = subprocess.run([sys.executable, REPORT_PY, "--template", os.path.join(TEMPLATE_DIR, tpls[0]), "--data", data, "--month", month, "--out", REPORT_DIR],
+        r = subprocess.run(tool_cmd(REPORT_PY, "report") + ["--template", os.path.join(TEMPLATE_DIR, tpls[0]), "--data", data, "--month", month, "--out", REPORT_DIR],
                            capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PYTHONUTF8="1"))
         if r.returncode != 0:
             return self.send(500, {"ok": False, "message": (r.stderr or r.stdout)[-800:]})
