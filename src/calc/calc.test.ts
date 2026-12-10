@@ -27,8 +27,10 @@ describe('9월 운행실적·권역 판정 (간선비 권역조정 앱과 같은
     res.forEach((x) => c[x.v]++);
     expect(c).toEqual({ 배송: 91045, 권역내: 551, 권역간: 160, 확인필요: 0 });
   });
-  it('권역조정 기본(4개 팀 제외) 10행 161,504,800원', () => {
-    const rows = adjustRows(trips, res, st.alloc, '202609', 't');
+  it('9월 권역조정(밀양·오산1·오산2·이천 제외) 10행 161,504,800원', () => {
+    // 9월 당시 팀 설정. 기본값은 2026-12-10부터 오산운영1팀 대상, 호남운영팀·김해운영2팀 제외로 바뀜
+    const sepAlloc = { ...st.alloc, 오산운영1팀: false, 호남운영팀: true, 김해운영2팀: true };
+    const rows = adjustRows(trips, res, sepAlloc, '202609', 't');
     expect(rows.length).toBe(10);
     expect(sum(rows.filter((r) => r.이고구분 === '권역내').map(tot))).toBe(161504800);
     expect(sum(rows.map(tot))).toBe(0);
