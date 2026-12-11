@@ -21,10 +21,13 @@ async def main():
         async def dlg(d): await d.accept('1' if d.type=='prompt' else None)
         pg.on('dialog', lambda d: asyncio.ensure_future(dlg(d)))
         async def boot():
-            await pg.goto(BASE, wait_until='networkidle'); await pg.wait_for_selector('.flow')
+            await pg.goto(BASE, wait_until='load'); await pg.wait_for_selector('.flow')
         await boot()
         async def menu(name):
-            await pg.click('.leftstrip button >> nth=0'); await pg.click(f'.tree .leaf:text-is("📄 {name}"), .tree .leaf:has-text("{name}") >> nth=0'); await pg.wait_for_timeout(400)
+            # 왼쪽 메뉴는 늘 열려 있음(2026-12). 접힌 묶음이면 펼친 뒤 누른다
+            if not await pg.locator('.tree .leaf', has_text=name).count():
+                for c in await pg.locator('.tree .nav-cat[aria-expanded=false]').all(): await c.click()
+            await pg.locator('.tree .leaf', has_text=name).first.click(); await pg.wait_for_timeout(400)
         async def idle():
             # 생성 실행은 사유 입력 창이 뜬다(2026-10-16) — 뜨면 사유를 넣고 확인
             await pg.wait_for_timeout(300)
@@ -106,7 +109,8 @@ async def main():
         ok('M10 부서간조정 합계 0', abs(sm(j10,'금액'))<1, f"{len(j10)}행")
         ok('M10 손익 = 부서별', abs(sm(p10,'금액')-sm(d10,'합계'))<1)
         await tab('간선비업로드'); await act('권역조정')
-        up=kv('M10.upload@202609'); ok('M10 권역조정 계산 10행 161,504,800', len(up)==10 and round(sum(sum(N(r[k]) for k in T5) for r in up if r['이고구분']=='권역내'))==161504800)
+        up=kv('M10.upload@202609'); # 2026-12-10 팀 설정 변경(오산운영1팀 넣음, 호남운영팀·김해운영2팀 뺌) 뒤 9월 기준값. 예전 설정은 10행 161,504,800
+        ok('M10 권역조정 계산 8행 98,959,449', len(up)==8 and round(sum(sum(N(r[k]) for k in T5) for r in up if r['이고구분']=='권역내'))==98959449)
         await tab('운행 권역판정'); await shot('10_judge')
         txt=await pg.locator('.win:visible .grid tfoot').inner_text(); ok('M10 운행 권역판정 탭 표시', '711' in txt.replace(',',''), txt[:40])
         # 노무비
@@ -139,7 +143,7 @@ async def main():
         # 제외 기준을 화면에서 입력: 신규 → 칸 편집 → 저장
         await menu('배분 제외 기준')
         async def setcell(row, col, val):
-            c=pg.locator(f'.win:visible .grid tbody tr:nth-child({row+1}) td:nth-child({col})'); await c.dblclick(); await pg.wait_for_timeout(100)
+            c=pg.locator(f'.win:visible .grid tbody tr:nth-child({row}) td:nth-child({col})'); await c.dblclick(); await pg.wait_for_timeout(100)
             inp=pg.locator('.win:visible .grid td.editing input, .win:visible .grid td.editing select').first
             if await inp.evaluate('e=>e.tagName')=='SELECT': await inp.select_option(val)
             else: await inp.fill(val); await inp.press('Enter')
@@ -165,7 +169,7 @@ async def main():
         t2=await pg.locator('.win:visible .grid').inner_text(); ok('제외 영향 미리보기 표시', '미트밸리' in t2)
         # 편집·저장
         await menu('원가배분 기준관리'); await tab('운송비')
-        cell=pg.locator('.win:visible .grid tbody tr:nth-child(2) td:nth-child(7)'); await cell.dblclick(); await pg.locator('.win:visible .grid td.editing input').fill('0.05'); await pg.keyboard.press('Enter')
+        cell=pg.locator('.win:visible .grid tbody tr:nth-child(1) td:nth-child(7)'); await cell.dblclick(); await pg.locator('.win:visible .grid td.editing input').fill('0.05'); await pg.keyboard.press('Enter')
         await pg.locator('.win:visible .toolbar button', has_text='저장').click(); await pg.wait_for_timeout(800)
         tr=kv('M02.transport@202609'); ok('그리드 편집·저장(최소CBM 0.05)', N(tr[0]['최소CBM'])==0.05, tr[0]['최소CBM'])
         # 다음 달: 복사실행

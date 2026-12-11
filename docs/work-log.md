@@ -444,3 +444,12 @@
 - `installer/cost-alloc.nsi`(새, 처음엔 Inno Setup 이었으나 6.7 이 비상업용 표시라 NSIS 로 바꿈): 관리자 권한 없이 `%LOCALAPPDATA%\공동물류원가배분` 에 설치. 바탕화면·시작 메뉴 바로가기, 선택: 윈도우 시작 때 서버 자동 실행. 제거해도 storage·업로드·보고서는 남김. 설치·제거 때 켜진 서버는 끔.
 - `installer/사용법.txt`(새), `.github/workflows/build-exe.yml`(새): Windows 러너에서 빌드 + 서버 응답 점검 → 릴리스 「exe-latest」에 CostAlloc_Setup.exe.
 - 클라우드(리눅스)에서는 Windows exe 를 못 만들어 GitHub Actions 로 빌드함. PC 에서 직접 만들려면 `npm run build:local` 후 `python installer\build_exe.py`(PyInstaller·NSIS 필요).
+
+## 2026-12-11 — 통합테스트(엑셀 최종 산출물까지)
+
+- 결과는 `docs/통합테스트_결과.md` 맨 위(2026-12-11).
+- 11월 흐름 it_chain.js(새): SCE 올리기 → 간선비 업로드 파일(종합정보 간선비입력 EXCEL 6행과 같음) → 10·11월 결과 넣기 → 비교 → 11월 결과 보고서. 만든 보고서의 운송비·노무비 요약은 사용자 11월 보고서와 재계산 값까지 같음.
+- Windows: 설치→실행→제거 자동 점검을 build-exe.yml 에 넣음(통과, storage 남음).
+- it_e2e.py 45/47 → 실패 2건은 팀 설정 변경(기대값 고침)과 시험 환경 글꼴 차단. 스크립트를 지금 화면에 맞게 고침(메뉴·그리드 행·load 대기).
+- launcher.py: 창 제목 명령을 Windows 에서만.
+- 검토요청: 수작업 보고서의 [합계] 행 때문에 피벗 총합계가 2배로 잡힘(10·11월 모두).
