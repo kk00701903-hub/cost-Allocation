@@ -108,10 +108,8 @@ def main():
         time.sleep(2)
         return
 
-    try:
+    if os.name == "nt":
         os.system("title 공동물류 원가배분 (로컬 서버)")
-    except Exception:
-        pass
     print()
     print(f"  화면: {url}   (팀원은 http://이PC의IP:{port})")
     print("  이 창을 닫으면 서버가 꺼집니다. (작업 표시줄로 내려 두면 됨)")
