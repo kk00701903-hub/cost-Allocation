@@ -68,10 +68,51 @@ export async function readRows(file: File, cols: Col[]): Promise<{ rows: Row[]; 
   return { rows, matched, missing: cols.map((c) => c.k).filter((k) => !matched.includes(k)), sheet: best.sheet };
 }
 
-/** 화주별 운행실적(SCE) 엑셀 → 운행 목록. 기존 간선비 작업 엑셀의 '1 STEP' 시트나 SCE 원본 모두 머리글로 찾는다. */
-export async function readTrips(file: File, onStep: (m: string) => void): Promise<{ trips: Trip[]; month: string; sheet: string }> {
+/**
+ * 운행실적 파일 열기. 엑셀(xlsx·xls)은 그대로, CSV·TXT(쉼표 또는 탭 구분)는 글자 인코딩(UTF-8 / 한글 Windows CP949)을 알아서 맞춘다.
+ * CSV는 값을 글자 그대로 읽는다(사업자번호·관리번호가 숫자·날짜로 바뀌지 않게).
+ */
+/**
+ * 시트 범위를 실제 셀로 다시 잡는다. SCE 「화주별 운행실적관리」 엑셀은 범위 표시(dimension)가 A1:C1 로 잘못 적혀 있어
+ * 그대로 읽으면 머리글 3칸만 보인다(2026-11 파일: 실제 106,897행 × 55열).
+ */
+function fixRef(ws: XLSX.WorkSheet) {
+  const rows = (Array.isArray(ws) ? ws : (ws as unknown as { '!data'?: unknown[][] })['!data']) as unknown[][] | undefined;
+  if (!rows?.length) return;
+  let mc = 0;
+  for (const r of rows) if (r && r.length > mc) mc = r.length;
+  if (mc) ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: mc - 1 } });
+}
+
+async function openBook(file: File): Promise<XLSX.WorkBook> {
+  const buf = await file.arrayBuffer();
+  if (!/\.(csv|txt|tsv)$/i.test(file.name)) {
+    const wb = XLSX.read(buf, { type: 'array', dense: true, cellFormula: false });
+    wb.SheetNames.forEach((n) => fixRef(wb.Sheets[n]));
+    return wb;
+  }
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); }
+  text = text.replace(/^\uFEFF/, '');
+  const first = text.slice(0, text.indexOf('\n') >>> 0);
+  const tab = (first.match(/\t/g) ?? []).length > (first.match(/,/g) ?? []).length;
+  return XLSX.read(text, { type: 'string', dense: true, raw: true, FS: tab ? '\t' : ',' });
+}
+
+/**
+ * 화주별 운행실적(SCE) 엑셀·CSV → 운행 목록. 기존 간선비 작업 엑셀의 '1 STEP' 시트나
+ * SCE 「화주별 운행실적관리」에서 내려받은 원본(월·배송일·부서·실행부서·…·상차지권역·하차지권역·권역구분) 모두 머리글로 찾는다.
+ */
+/**
+ * 공동물류 원가배분 대상 사업영역. SCE 원본은 회사 전체 운행(수배송·물류대행·마트 배송 등)이라 이 둘만 남긴다.
+ * 근거: 9월 내장 운행실적 91,756건이 정확히 이 두 사업영역이었고, 11월 원본(106,895건)에 같은 조건을 걸면
+ * 부서·실행부서 구성이 9월과 같아진다(93,640건). 리테일운영팀·남양주·중부 등 부서코드 없는 팀도 이 조건에서 빠진다.
+ */
+export const COST_BIZ = ['유통물류사업', '공동물류(네트워크)'];
+
+export async function readTrips(file: File, onStep: (m: string) => void): Promise<{ trips: Trip[]; month: string; sheet: string; dropped: Record<string, number> }> {
   onStep('파일 읽는 중…');
-  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', dense: true, cellFormula: false });
+  const wb = await openBook(file);
   onStep('운행실적 시트 찾는 중…');
   const need = ['관리화주ID', '상차지명', '하차지명', '실행부서'];
   for (const sn of wb.SheetNames) {
@@ -81,16 +122,22 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
     const ix = (k: string) => head.indexOf(k);
     const S = (r: (string | number | null)[], k: string) => (ix(k) < 0 ? '' : s(r[ix(k)]).replace(/\r\n/g, '\n'));
     const N = (r: (string | number | null)[], k: string) => (ix(k) < 0 ? 0 : Math.round(n(r[ix(k)])));
-    const D = (v: unknown) => {
+    const D = (v: unknown): string => {
       if (typeof v === 'number') { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : ''; }
       const m = s(v).match(/(\d{4})-?(\d{2})-?(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : s(v);
     };
-    const trips: Trip[] = []; const months = new Map<string, number>();
+    const trips: Trip[] = []; const months = new Map<string, number>(); const dropped: Record<string, number> = {};
+    const bizOk = new Set(COST_BIZ);
     for (let i = 1; i < aoa.length; i++) {
       const r = aoa[i]; if (!r || !S(r, '관리화주ID') && !S(r, '상차지명')) continue;
       if (ix('기준월') >= 0 && (r[ix('기준월')] === null || r[ix('기준월')] === '')) continue;
+      if (ix('사업영역') >= 0 && !bizOk.has(S(r, '사업영역'))) { const b = S(r, '사업영역') || '(빈 값)'; dropped[b] = (dropped[b] ?? 0) + 1; continue; }
       const date = D(r[ix('배송일')]);
-      const ym = date.replace(/-/g, '').slice(0, 6); months.set(ym, (months.get(ym) ?? 0) + 1);
+      // SCE 원본은 「기준월」(엑셀 날짜 2026-11-01) 또는 「월」(2026-11) 열이 있다 → 그 값을 기준월로, 없으면 배송일로
+      const mk = ix('기준월') >= 0 ? '기준월' : ix('월') >= 0 ? '월' : '';
+      const mv = mk ? D(r[ix(mk)]) : '';
+      const ym = (/^\d{4}-?\d{2}/.test(mv) ? mv : date).replace(/-/g, '').slice(0, 6);
+      months.set(ym, (months.get(ym) ?? 0) + 1);
       trips.push({
         id: trips.length, date, bizDept: S(r, '부서'), dept: S(r, '실행부서'), shipperId: S(r, '관리화주ID'), shipper: S(r, '관리화주명'), turn: N(r, '회전'),
         carId: S(r, '차량ID'), carNo: S(r, '차량번호'), carKind: S(r, '차종구분'), carType: S(r, '차량구분'), carrier: S(r, '운송사'), item: S(r, '품목'),
@@ -100,7 +147,35 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
       });
     }
     const month = [...months].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
-    return { trips, month, sheet: sn };
+    return { trips, month, sheet: sn, dropped };
   }
   throw new Error('관리화주ID·상차지명·하차지명·실행부서 열이 있는 시트가 없습니다.');
+}
+
+/**
+ * 제품 마스터 CSV(종합정보 SQL 결과) → 행. 머리글 예: OWNERID,OWNERNAME,ITEMID,ITEMNAME,ITEMTEMPFLAG,ITEMTEMPFLAG_NAME,SALE_UNITQTY,SALE_ITEMCBM,…
+ * 제품명에 쉼표가 따옴표 없이 들어간 행이 있어(9월 받은 파일 77,310행 중 다수) 칸 수가 많으면 넘치는 칸을 ITEMNAME 에 합친다.
+ * 엑셀(xlsx)이면 첫 시트를 그대로 읽는다.
+ */
+export async function readProductMaster(file: File): Promise<{ rows: Row[]; skipped: number }> {
+  if (!/\.(csv|txt)$/i.test(file.name)) {
+    const wb = await openBook(file);
+    const rows = XLSX.utils.sheet_to_json<Row>(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true });
+    return { rows, skipped: 0 };
+  }
+  const buf = await file.arrayBuffer();
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); }
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const H = lines[0].split(',').map((h) => h.trim());
+  const iName = H.indexOf('ITEMNAME') >= 0 ? H.indexOf('ITEMNAME') : H.indexOf('제품명');
+  const rows: Row[] = []; let skipped = 0;
+  for (const l of lines.slice(1)) {
+    if (!l.trim()) continue;
+    let c = l.split(',');
+    if (c.length > H.length && iName >= 0) { const extra = c.length - H.length; c = [...c.slice(0, iName), c.slice(iName, iName + extra + 1).join(','), ...c.slice(iName + extra + 1)]; }
+    if (c.length !== H.length) { skipped++; continue; }
+    const r: Row = {}; H.forEach((h, i) => { r[h] = c[i].trim(); }); rows.push(r);
+  }
+  return { rows, skipped };
 }

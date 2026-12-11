@@ -6,7 +6,7 @@ export interface Col {
   k: string;                 // 행 키 = 화면 열 이름
   t?: string;                // 머리글 표시(줄바꿈 \n). 없으면 k
   w?: number;                // 너비(px)
-  type?: 'text' | 'int' | 'dec' | 'pct';
+  type?: 'text' | 'int' | 'dec' | 'pct' | 'num'; // num: 정수는 그대로, 소수는 dec 자리까지
   dec?: number;              // 소수 자리 (dec, pct)
   sum?: boolean;             // 합계행에 합계 표시
   bg?: string;               // 열 배경색 (종합정보처럼 열마다 연한 색)

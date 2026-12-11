@@ -12,7 +12,7 @@ import ReasonModal, { type ReasonRequest } from '../ui/ReasonModal';
 import * as SEED from './seed';
 
 /** 월과 무관한 표 */
-const GLOBAL = new Set(['M01.head', 'M01.detail', 'M12.score', 'M12.piece', 'X.rules']);
+const GLOBAL = new Set(['M01.head', 'M01.detail', 'M12.score', 'M12.piece', 'X.rules', 'M00.product']); // M00.product: 제품 마스터(달과 무관)
 /** 2026-09 캡처 기준값 */
 const SEEDS: Record<string, Row[]> = {
   'M02.transport': SEED.SEED_M02_TRANSPORT, 'M02.storage': SEED.SEED_M02_STORAGE, 'M02.work': SEED.SEED_M02_WORK, 'M02.admin': SEED.SEED_M02_ADMIN,
@@ -193,7 +193,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setTrips = useCallback(async (t: Trip[], source: string) => {
     setTripsS(t); setTripSource(source);
-    await dbSet(`trips@${month}`, { trips: t, source });
+    // 정적 배포(브라우저 저장)는 저장 공간이 5MB 안팎이라 한 달 운행실적(수만 건)이 안 들어갈 수 있다 → 이 창에서만 쓰고 계속 진행
+    try { await dbSet(`trips@${month}`, { trips: t, source }); }
+    catch (e) { if ((process.env.NEXT_PUBLIC_STORAGE || 'server') !== 'local') throw e; setTripSource(`${source} · 브라우저 저장 공간 부족 — 이 창에서만 유지`); }
     touch('trips', t.length);
   }, [month, touch]);
 

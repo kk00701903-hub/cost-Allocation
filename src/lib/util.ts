@@ -13,6 +13,7 @@ export const sum = (a: readonly number[]) => a.reduce((t, x) => t + x, 0);
 export function fmt(v: Cell, type?: string, dec = 0): string {
   if (v === null || v === undefined || v === '') return '';
   if (type === 'int') return Math.round(n(v)).toLocaleString('ko-KR');
+  if (type === 'num') return n(v).toLocaleString('ko-KR', { maximumFractionDigits: dec }); // 정수는 그대로, 소수는 dec 자리까지(비중 % 같은 값이 섞인 열)
   if (type === 'dec' || type === 'pct') return n(v).toLocaleString('ko-KR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
   return String(v);
 }

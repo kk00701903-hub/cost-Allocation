@@ -11,6 +11,9 @@ import M10 from '../screens/M10';
 import M11 from '../screens/M11';
 import { M12, M13 } from '../screens/M12M13';
 import X01 from '../screens/X01';
+import S01 from '../screens/S01';
+import S02 from '../screens/S02';
+import C01 from '../screens/C01';
 import { ymDash } from '../lib/util';
 import { dbInfo } from '../lib/db';
 import Chat from './Chat';
@@ -18,16 +21,17 @@ import Chat from './Chat';
 const IDS: Record<string, string> = {
   M01: 'JTPF040010', M02: 'JTPF040020', M03: 'JTPF040030', M04: 'JTPF040040', M05: 'JTPF040050',
   M06: 'JTPF040060', M07: 'JTPF040070', M08: 'JTPF040080', M09: 'JTPF040090', M10: 'JTPF040100',
-  M11: 'JTPF040110', M12: 'JTPF040130', M13: 'JTPF040120', N00: 'CA-N00', X01: 'CA-X01', LOG: 'CA-LOG',
+  M11: 'JTPF040110', M12: 'JTPF040130', M13: 'JTPF040120', N00: 'CA-N00', X01: 'CA-X01', LOG: 'CA-LOG', S01: 'CA-S01', S02: 'CA-S02', C01: 'CA-C01',
 };
-const NAME: Record<string, string> = { ...MENU_NAME, N00: '월 마감 흐름', LOG: '작업 이력' };
+const NAME: Record<string, string> = { ...MENU_NAME, N00: '월 마감 흐름', LOG: '작업 이력', S01: 'AI 도우미 설정', S02: 'CS 자동 실행', C01: '월별 결과 비교' };
 
 /** 2레벨 내비: 카테고리 › 화면 (월 마감 흐름과 동일 축) */
 const NAV: { id: string; label: string; items: string[] }[] = [
-  { id: 'home', label: '대시보드', items: ['N00', 'LOG'] },
+  { id: 'home', label: '대시보드', items: ['N00', 'C01', 'LOG'] },
   { id: 'base', label: '기준 관리', items: ['X01', 'M01', 'M02'] },
   { id: 'vol', label: '물동량', items: ['M03', 'M04', 'M05', 'M06', 'M07'] },
   { id: 'alloc', label: '원가 배분', items: ['M08', 'M09', 'M10', 'M11', 'M12', 'M13'] },
+  { id: 'setup', label: '설정', items: ['S01', 'S02'] },
 ];
 const NAV_OF = Object.fromEntries(NAV.flatMap((g) => g.items.map((m) => [m, g.id])));
 
@@ -66,7 +70,7 @@ function Inner() {
 
   const screens: Record<string, ReactElement> = {
     N00: <N00 open={go} />, M01: <M01 />, M02: <M02 />, M03: <M03 />, M04: <M04 />, M05: <M05 />, M06: <M06 />, M07: <M07 />,
-    M08: <M08 />, M09: <M09 />, M10: <M10 />, M11: <M11 />, M12: <M12 />, M13: <M13 />, X01: <X01 />, LOG: <LogScreen />,
+    M08: <M08 />, M09: <M09 />, M10: <M10 />, M11: <M11 />, M12: <M12 />, M13: <M13 />, X01: <X01 />, LOG: <LogScreen />, S01: <S01 />, S02: <S02 />, C01: <C01 />,
   };
   const stepState = STEPS.map((_, i) => {
     const ns = NODES.filter((n) => n.step === i).map((n) => nodeState(n, app.meta, app.count));
@@ -159,7 +163,7 @@ function Inner() {
           {app.ready && open.map((m) => <div key={m} className="win" style={{ display: m === active ? 'flex' : 'none' }}>{screens[m]}</div>)}
           {app.busy && <div className="busy"><div>{app.busy}…</div></div>}
         </div>
-        <Chat active={active} open={chatOpen} onOpenChange={setChatOpen} />
+        <Chat active={active} open={chatOpen} onOpenChange={setChatOpen} onSettings={() => go('S01')} />
       </div>
 
       <div className="wintabs" ref={tabsRef} onWheel={(e) => { if (e.deltaY) e.currentTarget.scrollLeft += e.deltaY; }}>
