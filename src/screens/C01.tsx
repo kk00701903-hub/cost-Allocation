@@ -8,13 +8,15 @@ import type { Col, Row } from '../lib/types';
 import { exportRows } from '../lib/excel';
 import { KINDS, compareByDept, compareByShipper, fromApp, htmlTableToTsv, parsePaste, readKindFile, readResultBook, resultKey, type Kind, type MonthResult } from '../lib/result';
 import { prevYm, stamp, ymDash } from '../lib/util';
+import { explainTeam, teamItems, teamMetrics, teamShippers, teamsOf } from '../lib/analysis';
 
 /**
  * 월별 결과 비교 (CA-C01, 2026-12-10 추가) — 기준월과 비교월의 종합정보 반영 금액(배송비·간선비·부서간조정·노무비)을 부서·세부항목·화주별로 나란히.
  * 달마다 결과를 넣는 방법: 결과 보고 엑셀 올리기 / 종합정보 표 붙여넣기 / 이 앱 계산 가져오기.
+ * 팀 분석(3개월, 2026-12-11): 전전월·전월·기준월 팀별 지표와, 팀을 고르면 늘어난/줄어든 원인(항목·부서간 조정·화주)을 문장으로 — src/lib/analysis.ts
  */
 const MONTHS = (() => { const a: string[] = []; for (let y = 2025; y <= 2027; y++) for (let m = 1; m <= 12; m++) a.push(`${y}${String(m).padStart(2, '0')}`); return a; })();
-const TABS = [{ key: 'dept', title: '부서·항목별', added: true }, { key: 'ship', title: '화주별', added: true }, { key: 'src', title: '자료 넣기', added: true }];
+const TABS = [{ key: 'trend', title: '팀 분석(3개월)', added: true }, { key: 'dept', title: '부서·항목별', added: true }, { key: 'ship', title: '화주별', added: true }, { key: 'src', title: '자료 넣기', added: true }];
 const P = { name: '#fffbe8', num: '#eef7ec', kind: '#f3e8f8' };
 
 export default function C01() {
@@ -23,7 +25,9 @@ export default function C01() {
   const [b, setB] = useState(prevYm(app.month));
   const [ra, setRa] = useState<MonthResult | undefined>();
   const [rb, setRb] = useState<MonthResult | undefined>();
-  const [tab, setTab] = useState('dept');
+  const [tab, setTab] = useState('trend');
+  const [r3, setR3] = useState<(MonthResult | undefined)[]>([undefined, undefined, undefined]);
+  const [team, setTeam] = useState('');
   const [kindF, setKindF] = useState('');
   const [view, setView] = useState<Row[]>([]);
   const [pasteKind, setPasteKind] = useState<Kind>('trk');
@@ -32,7 +36,11 @@ export default function C01() {
   const file = useRef<HTMLInputElement>(null);
   const kindFile = useRef<HTMLInputElement>(null);
 
-  const load = async () => { setRa(await dbGet<MonthResult>(resultKey(a))); setRb(await dbGet<MonthResult>(resultKey(b))); };
+  const p1 = prevYm(a), p2 = prevYm(p1);
+  const load = async () => {
+    setRa(await dbGet<MonthResult>(resultKey(a))); setRb(await dbGet<MonthResult>(resultKey(b)));
+    setR3([await dbGet<MonthResult>(resultKey(p2)), await dbGet<MonthResult>(resultKey(p1)), await dbGet<MonthResult>(resultKey(a))]);
+  };
   useEffect(() => { setB(prevYm(app.month)); setPasteMonth(app.month); }, [app.month]);
   useEffect(() => { void load(); }, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -76,6 +84,26 @@ export default function C01() {
     await save(a, t, '앱 계산');
   });
 
+  const L3: [string, string, string] = [ymDash(p2), ymDash(p1), ymDash(a)];
+  const teams = useMemo(() => teamsOf(r3), [r3]);
+  const story = useMemo(() => (team ? explainTeam(r3, team, L3) : []), [r3, team]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trendRows = useMemo<Row[]>(() => {
+    const mk = (구분: string, 대상: string, 세부: string, v: [number, number, number], warn = false, pc = false) => {
+      const r = (x: number) => (pc ? Math.round(x * 10) / 10 : Math.round(x));
+      return { 구분, 대상, 세부, M2: r(v[0]), M1: r(v[1]), M0: r(v[2]), D1: r(v[2] - v[1]), D2: r(v[2] - v[0]), P1: v[1] && !pc ? ((v[2] - v[1]) / Math.abs(v[1])) * 100 : null, _warn: warn ? 1 : null } as unknown as Row;
+    };
+    if (!team) return teamMetrics(r3).map((m) => mk(m.지표, m.팀, '', m.v, m.지표 === '운송비 합계', m.지표 === '운송비 비중(%)'));
+    const items = teamItems(r3, team).map((x) => mk(`항목 · ${x.구분}`, x.세부항목, '', x.v));
+    const sh = teamShippers(r3, team).sort((x, y) => Math.max(Math.abs(y.v[2] - y.v[1]), Math.abs(y.v[2] - y.v[0])) - Math.max(Math.abs(x.v[2] - x.v[1]), Math.abs(x.v[2] - x.v[0]))).slice(0, 40)
+      .map((x) => mk(`화주 · ${x.구분}`, x.대상, x.세부항목, x.v));
+    return [...items, ...sh];
+  }, [r3, team]);
+  const trendCols: Col[] = [
+    { k: '구분', t: team ? '구분' : '지표', w: 130, bg: P.kind }, { k: '대상', t: team ? '세부항목 / 화주' : '팀', w: 170, bg: P.name },
+    ...(team ? [{ k: '세부', t: '변동 큰 세부항목', w: 110, bg: P.name } as Col] : []),
+    { k: 'M2', t: `${L3[0]}\n(전전월)`, w: 120, type: 'num', dec: 1, bg: P.num }, { k: 'M1', t: `${L3[1]}\n(전월)`, w: 120, type: 'num', dec: 1, bg: P.num }, { k: 'M0', t: `${L3[2]}\n(기준월)`, w: 120, type: 'num', dec: 1, bg: P.num },
+    { k: 'D1', t: '전월 대비', w: 115, type: 'num', dec: 1 }, { k: 'D2', t: '전전월 대비', w: 115, type: 'num', dec: 1 }, { k: 'P1', t: '전월 대비\n(%)', w: 75, type: 'pct', dec: 1 },
+  ];
   const dept = useMemo(() => compareByDept(ra, rb), [ra, rb]);
   const ship = useMemo(() => compareByShipper(ra, rb), [ra, rb]);
   const rows = (tab === 'ship' ? ship : dept).filter((r) => !kindF || r.구분 === kindF).map((r) => ({ ...r, _warn: r._total ? 1 : null })) as unknown as Row[];
@@ -103,9 +131,10 @@ export default function C01() {
   return (
     <Screen id="CA-C01" title="월별 결과 비교" menu="C01" checks={checks} tabs={TABS} tab={tab} onTab={setTab}
       conds={<>
-        <Cond label="비교월"><select value={b} onChange={(e) => setB(e.target.value)}>{MONTHS.map((m) => <option key={m} value={m}>{ymDash(m)}</option>)}</select></Cond>
-        <Cond label="구분"><select value={kindF} onChange={(e) => setKindF(e.target.value)}><option value="">전체</option>{KINDS.map((k) => <option key={k.k}>{k.name}</option>)}</select></Cond>
-        <span className="hint">기준월 = 맨 위 기준월({la})</span>
+        {tab === 'trend' ? <Cond label="팀"><select value={team} onChange={(e) => setTeam(e.target.value)}><option value="">전체(팀별 지표)</option>{teams.map((t) => <option key={t}>{t}</option>)}</select></Cond>
+          : <Cond label="비교월"><select value={b} onChange={(e) => setB(e.target.value)}>{MONTHS.map((m) => <option key={m} value={m}>{ymDash(m)}</option>)}</select></Cond>}
+        {tab !== 'trend' && <Cond label="구분"><select value={kindF} onChange={(e) => setKindF(e.target.value)}><option value="">전체</option>{KINDS.map((k) => <option key={k.k}>{k.name}</option>)}</select></Cond>}
+        <span className="hint">{tab === 'trend' ? `${L3[0]} · ${L3[1]} · ${L3[2]}(기준월) — 팀을 고르거나 표에서 팀 줄을 누르면 원인 설명` : `기준월 = 맨 위 기준월(${la})`}</span>
       </>}
       actions={[
         { label: '결과 엑셀\n올리기', onClick: () => file.current?.click(), added: true, title: 'MM월_공동물류원가배분결과.xlsx 양식' },
@@ -113,7 +142,7 @@ export default function C01() {
         { label: '결과 보고서\n만들기', onClick: makeReport, added: true, title: `${la} 결과로 전 달 보고서 양식(보고서\\틀)을 채운 엑셀 만들기 — 로컬 패키지 전용` },
       ]}
       onQuery={() => void load()}
-      onExcel={() => exportRows(cols, view, `${a}_${b}_월별결과비교_${TABS.find((t) => t.key === tab)?.title}.xlsx`)}
+      onExcel={() => (tab === 'trend' ? exportRows(trendCols, view, `${a}_팀분석3개월${team ? '_' + team : ''}.xlsx`) : exportRows(cols, view, `${a}_${b}_월별결과비교_${TABS.find((t) => t.key === tab)?.title}.xlsx`))}
       help={<div>
         <h4>무엇을 하나</h4><p>두 달의 종합정보 반영 금액(배송비·간선비·부서간조정·노무비 배분전·배분후)을 부서·세부항목별, 화주별로 나란히 놓고 차이를 본다.</p>
         <h4>달마다 결과 넣기</h4>
@@ -123,10 +152,27 @@ export default function C01() {
           <li><b>앱 계산 가져오기</b>: 이 앱이 그 달 만든 손익생성 표.</li>
         </ul>
         <h4>결과 보고서 만들기</h4><p>로컬 패키지의 보고서\틀 폴더에 넣은 전 달 보고서(예: 261110_10월_공동물류원가배분결과.xlsx)를 틀로, 기준월 결과로 데이터 시트·피벗 요약을 바꾼 새 보고서를 보고서 폴더에 만들고 내려받는다. 「1. 화성데포노무비(x)」 시트는 별도 파일에서 복사하는 것이라 바꾸지 않는다.</p>
+        <h4>팀 분석(3개월)</h4>
+        <p>기준월·전월·전전월 결과가 모두 들어 있으면(없는 달은 0으로 보임) 팀별로 배송비·간선비·운송비 합계·운송비 비중·부서간 조정·노무비 배분전/배분후/조정을 나란히 본다. 팀을 고르면 위쪽에 원인 설명이 나온다.</p>
+        <ul>
+          <li>운송비 = 배송비 + 간선비. 비중 = 팀 운송비 ÷ 전체 운송비. 금액이 줄어도 전체가 더 줄면 비중은 오른다.</li>
+          <li>배송비·간선비 중 크게 움직인 쪽 → 그 안의 세부항목 → 간선비가 부서간 조정에서 온 몫이면 같은 때 조정이 반대로 움직인 팀(내준 팀)을 같이 보여 준다.</li>
+          <li>화주: 차이 큰 화주(구분·변동 큰 세부항목), 새로 생긴/없어진 화주.</li>
+          <li>노무비: 배분 후 − 배분 전 = 조정. 조정을 가장 많이 받는/내주는 팀이면 표시.</li>
+        </ul>
         <h4>보는 법</h4><p>노란 줄 = 구분별 합계. 차이 = 기준월 − 비교월. 증감(%) = 차이 ÷ 비교월.</p>
       </div>}
     >
-      {tab !== 'src' ? (
+      {tab === 'trend' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          {team && <div className="ai-now" style={{ whiteSpace: 'pre-wrap', maxHeight: '40%', flexShrink: 0, overflow: 'auto', margin: 0, padding: '8px 12px', borderBottom: '1px solid var(--line2)', lineHeight: 1.6, fontSize: 13 }}>
+            {story.length ? story.join('\n') : `${team}: 비교할 결과가 없습니다.`}</div>}
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <Grid cols={trendCols} rows={trendRows} onView={setView} onPick={(r) => { if (!team && r.대상) setTeam(String(r.대상)); }}
+              empty={r3.every((x) => !x) ? `${L3.join(', ')} 결과가 없습니다. 「자료 넣기」 탭이나 [결과 엑셀 올리기]로 넣으세요.` : undefined} />
+          </div>
+        </div>
+      ) : tab !== 'src' ? (
         <Grid cols={cols} rows={rows} onView={setView} empty={!ra && !rb ? '두 달 모두 결과가 없습니다. 「자료 넣기」 탭에서 넣으세요.' : undefined} />
       ) : (
         <div className="ai-settings">
