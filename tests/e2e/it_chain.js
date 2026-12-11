@@ -41,6 +41,7 @@ const R = []; const ok = (n, c, d = '') => { R.push([n, !!c]); console.log((c ? 
 
   // 4. 월별 결과 비교: 10월·11월 결과 엑셀 넣기
   await p.getByText('월별 결과 비교', { exact: true }).first().click(); await p.waitForTimeout(800);
+  await p.locator('button.tab:visible', { hasText: '부서·항목별' }).click(); await p.waitForTimeout(500); // 첫 탭(팀 분석)에는 비교월 칸이 없음
   for (const [m, f] of [['202610', S + '/prev.xlsx'], ['202611', S + '/cur.xlsx']]) {
     await month(m);
     const [fc2] = await Promise.all([p.waitForEvent('filechooser'), p.locator('button.act:visible', { hasText: '결과 엑셀' }).click()]);
@@ -55,11 +56,31 @@ const R = []; const ok = (n, c, d = '') => { R.push([n, !!c]); console.log((c ? 
   await p.locator('button.tab:visible', { hasText: '화주별' }).click(); await p.waitForTimeout(1000);
   ok('5b 화주별 비교 표', (await p.locator('table:visible tbody tr').count()) > 5);
 
+  // 5c. 팀 분석(3개월): 전전월(9월) 결과도 넣고 김해운영1팀 원인 설명 확인 — 작업 폴더에 sep.xlsx(전전월 결과 보고서)가 있을 때
+  if (require('fs').existsSync(S + '/sep.xlsx')) {
+    const [fc3] = await Promise.all([p.waitForEvent('filechooser'), p.locator('button.act:visible', { hasText: '결과 엑셀' }).click()]);
+    await fc3.setFiles(S + '/sep.xlsx'); await p.waitForTimeout(5000);
+    await p.locator('button.tab:visible', { hasText: '팀 분석' }).click(); await p.waitForTimeout(1200);
+    const teamRows = await p.locator('table:visible tbody tr').count();
+    ok('5c 팀 분석 — 팀별 지표 표', teamRows > 20, teamRows + '행');
+    await p.locator('table:visible tbody tr', { hasText: '김해운영1팀' }).first().click(); await p.waitForTimeout(1200);
+    const story = await p.locator('.main .ai-now').first().innerText().catch(() => '');
+    ok('5d 팀 분석 — 김해운영1팀 원인 설명', /전전월|2026-09 대비 운송비/.test(story) && /부서간 조정으로 받은 금액/.test(story) && /김해운영2팀/.test(story), story.split('\n').slice(0, 2).join(' / '));
+    await p.screenshot({ path: T + '/s3b_trend.png' });
+    await p.locator('select:visible').filter({ hasText: '전체(팀별 지표)' }).first().selectOption(''); await p.waitForTimeout(500);
+    await p.locator('button.tab:visible', { hasText: '부서·항목별' }).click(); await p.waitForTimeout(500);
+  }
+
   // 6. 11월 결과 보고서(최종 엑셀)
   await p.locator('button.tab:visible', { hasText: '부서·항목별' }).click(); await month('202611');
   const [dl2] = await Promise.all([p.waitForEvent('download', { timeout: 120000 }), p.locator('button.act:visible', { hasText: '결과 보고서' }).click()]);
   const rep = T + '/' + dl2.suggestedFilename(); await dl2.saveAs(rep);
-  ok('6 결과 보고서 내려받기', /11월_공동물류원가배분결과\.xlsx$/.test(dl2.suggestedFilename()), dl2.suggestedFilename());
+  const say = await p.locator('.statusbar .msg').first().innerText().catch(() => '');
+  console.log('보고서 메모:', say.slice(0, 600));
+  const lst = await (await p.request.get(URL + 'api/tools/report')).json().catch(() => ({}));
+  const saved = JSON.stringify(lst).match(/\d{6}_11월_공동물류원가배분결과\.xlsx/);
+  // 리눅스 헤드리스 크롬은 한글 파일 이름을 「download」로 바꿔 받음 → 서버 보고서 폴더의 이름으로 확인
+  ok('6 결과 보고서 만들기·내려받기', (/11월_공동물류원가배분결과\.xlsx$/.test(dl2.suggestedFilename()) || !!saved) && require('fs').statSync(rep).size > 100000, `${saved?.[0] ?? dl2.suggestedFilename()} ${require('fs').statSync(rep).size.toLocaleString()} bytes`);
   console.log('REPORT=' + rep);
 
   // 7. CS 자동 실행 화면
