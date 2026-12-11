@@ -4,7 +4,9 @@
  *    - 보관: 메인센터 재고. 보관 계 = 그 달 날마다의 마감재고(EA) 합 (산출재고 계산과 같은 일별 재고)
  *            보관 CBM = 보관 계 × 단위CBM × 보관가중치 × (상온 제품이면 상온가중치)
  *    - C/D : 배송 물동량 중 메인센터가 아닌 센터에서 나간 것(+ 메인센터의 C/D 재고타입). 단, 고객사 관리에서 그 센터가 입고여부 Y면 제외. C/D 계 = 배송 EA 합
- *            C/D CBM = C/D 계 × 단위CBM × C/D가중치 × (상온 제품이면 상온가중치)
+ *            C/D CBM = C/D 계 × 단위CBM × C/D가중치  (상온 가중치는 보관에만 — 2026-12-11 받은 프로시저 BCKNL_CL_PL_STORAGE_NEW 원문:
+ *              CBM0 = ITEMCBM × 보관수량 × KEEPING × DECODE(제품온도 1(상온), 상온가중치, 1), CBM1 = ITEMCBM × C/D수량 × CD)
+ *            → 9월 대사: 화주 211곳 중 C/D CBM 일치 105 → 169곳
  *    - 관리부서 = 가중치 행의 운영부서 (예: 화성 메인 화주의 강릉·천안1 C/D는 화성운영팀)
  *    (9월 가토미작 136행 같음)
  *  보관비배분: 보관비입력(부서 × 세부항목 × 온도 금액)을 같은 부서·온도 화주 CBM계 비율로 나눈다.
@@ -64,7 +66,7 @@ export function storageVolume(stock: readonly Row[], weights: readonly Row[], he
     const wr = w.get(`${a.main}|${a.center}|배송`);
     const bo = n(wr?.보관 ?? 1), cd = n(wr?.['C/D'] ?? 1);
     const room = temp === '상온' ? n(wr?.상온 ?? 1) || 1 : 1;
-    const boCbm = a.boEa * u * bo * room, cdCbm = a.cdEa * u * cd * room;
+    const boCbm = a.boEa * u * bo * room, cdCbm = a.cdEa * u * cd; // C/D 에는 상온 가중치를 곱하지 않는다(프로시저 BCKNL_CL_PL_STORAGE_NEW: CBM1 = ITEMCBM × C/D 수량 × CD)
     out.push({
       화주코드: r.화주코드, 화주명: r.화주명, 메인센터: a.main, 메인센터명: cname.get(a.main) ?? '', 출고센터: a.center, 출고센터명: cname.get(a.center) ?? '',
       관리부서: s(wr?.운영부서명) || cdept.get(a.center) || s(head.get(s(r.화주코드))?.관리부서) || '',
