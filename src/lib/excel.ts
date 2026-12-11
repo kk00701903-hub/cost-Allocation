@@ -151,3 +151,31 @@ export async function readTrips(file: File, onStep: (m: string) => void): Promis
   }
   throw new Error('관리화주ID·상차지명·하차지명·실행부서 열이 있는 시트가 없습니다.');
 }
+
+/**
+ * 제품 마스터 CSV(종합정보 SQL 결과) → 행. 머리글 예: OWNERID,OWNERNAME,ITEMID,ITEMNAME,ITEMTEMPFLAG,ITEMTEMPFLAG_NAME,SALE_UNITQTY,SALE_ITEMCBM,…
+ * 제품명에 쉼표가 따옴표 없이 들어간 행이 있어(9월 받은 파일 77,310행 중 다수) 칸 수가 많으면 넘치는 칸을 ITEMNAME 에 합친다.
+ * 엑셀(xlsx)이면 첫 시트를 그대로 읽는다.
+ */
+export async function readProductMaster(file: File): Promise<{ rows: Row[]; skipped: number }> {
+  if (!/\.(csv|txt)$/i.test(file.name)) {
+    const wb = await openBook(file);
+    const rows = XLSX.utils.sheet_to_json<Row>(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true });
+    return { rows, skipped: 0 };
+  }
+  const buf = await file.arrayBuffer();
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); }
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const H = lines[0].split(',').map((h) => h.trim());
+  const iName = H.indexOf('ITEMNAME') >= 0 ? H.indexOf('ITEMNAME') : H.indexOf('제품명');
+  const rows: Row[] = []; let skipped = 0;
+  for (const l of lines.slice(1)) {
+    if (!l.trim()) continue;
+    let c = l.split(',');
+    if (c.length > H.length && iName >= 0) { const extra = c.length - H.length; c = [...c.slice(0, iName), c.slice(iName, iName + extra + 1).join(','), ...c.slice(iName + extra + 1)]; }
+    if (c.length !== H.length) { skipped++; continue; }
+    const r: Row = {}; H.forEach((h, i) => { r[h] = c[i].trim(); }); rows.push(r);
+  }
+  return { rows, skipped };
+}

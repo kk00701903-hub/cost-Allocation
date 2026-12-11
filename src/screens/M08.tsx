@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Screen, { type Check } from '../ui/Screen';
 import Grid from '../ui/Grid';
 import { MonthCond, TextCond, useConds, useEditable, useExcel, useUpload } from '../ui/common';
@@ -8,7 +8,8 @@ import type { Col, Row } from '../lib/types';
 import * as C from './cols';
 import { activeRules, dropSummary, partition } from '../lib/exclude';
 import { storageAlloc, storagePnl, storageVolume } from '../calc/storage';
-import { productInfo } from '../calc/volume';
+import { applyProductMaster, productInfo } from '../calc/volume';
+import { readProductMaster } from '../lib/excel';
 import { deptCode } from '../lib/judge';
 import { n, s, stamp, sumCol, ymDash } from '../lib/util';
 
@@ -24,6 +25,13 @@ export default function M08() {
   const ed = useEditable('M08.input', 'M08');
   const [checked, setChecked] = useState<Set<Row>>(new Set());
   const upload = useUpload();
+  const pmFile = useRef<HTMLInputElement>(null);
+  const loadMaster = (f: File) => app.run('제품 마스터 올리기', async () => {
+    const { rows: pm, skipped } = await readProductMaster(f);
+    if (!pm.length || !('OWNERID' in pm[0] || '화주코드' in pm[0])) { app.say('제품 마스터 머리글(OWNERID·ITEMID·ITEMTEMPFLAG_NAME·SALE_ITEMCBM 또는 화주코드·제품코드·온도·단위CBM)을 찾지 못했습니다.'); return; }
+    await app.put('M00.product', pm, `제품 마스터 ${pm.length}행 (${f.name})`, 'M08');
+    app.say(`제품 마스터 ${pm.length.toLocaleString()}행을 올렸습니다${skipped ? ` (읽지 못한 행 ${skipped})` : ''}. [원가배분]을 다시 누르면 온도·단위CBM에 반영됩니다.`);
+  });
   const xl = useExcel(COLS[tab], `${month}_보관비배분_${TABS.find((t) => t.key === tab)?.title}.xlsx`);
   const rules = useMemo(() => activeRules(app.rows('X.rules'), month, '보관비'), [app, month, app.version]);
   const raw = tab === 'input' ? ed.rows : app.rows(TABLE[tab]);
@@ -34,7 +42,7 @@ export default function M08() {
     const stock = app.rows('M07.actual');
     if (!stock.length) { app.say('산출재고가 없습니다. 산출 재고 조회에서 생성하세요.'); return; }
     const st = stamp(user);
-    const prod = productInfo(app.rows('M03.actual'), app.rows('M05.actual'), app.rows('M04.actual'), app.rows('M06.actual')); // 입고 단위CBM도 씀(재고만 있고 배송이 없는 제품)
+    const prod = applyProductMaster(productInfo(app.rows('M03.actual'), app.rows('M05.actual'), app.rows('M04.actual'), app.rows('M06.actual')), app.rows('M00.product')); // 입고 단위CBM도 씀(재고만 있고 배송이 없는 제품), 온도는 제품 마스터
     let vol = storageVolume(stock, app.rows('M02.storage'), app.rows('M01.head'), prod, app.rows('M02.transport'), st, [...app.rows('M03.actual'), ...app.rows('M03.adj')], app.rows('M01.detail'));
     const pv = partition(vol, rules, { 화주: (r) => [s(r.화주코드), s(r.화주명)], 센터: (r) => [s(r.메인센터), s(r.메인센터)], 부서: (r) => [String(deptCode(s(r.관리부서))), s(r.관리부서)] });
     vol = pv.kept;
@@ -58,6 +66,8 @@ export default function M08() {
     const input = app.rows('M08.input'), alloc = app.rows('M08.alloc'), vol = app.rows('M08.volume'), pnl = app.rows('M08.pnl');
     if (!input.length) c.push({ level: 'block', title: '보관비입력이 없습니다', detail: '원천 금액(센터·부서·온도·세부항목)을 Excel Upload 하세요. 9월 종합정보는 115행 1,404,039,557원.' });
     else c.push({ level: 'ok', title: `보관비입력 ${input.length}행 ${sumCol(input, '총계').toLocaleString()}원` });
+    const pmN = app.rows('M00.product').length;
+    c.push(pmN ? { level: 'ok', title: `제품 마스터 ${pmN.toLocaleString()}행 — 온도는 마스터 값` } : { level: 'warn', title: '제품 마스터가 없습니다 — 모든 제품을 상온으로 계산', detail: '[제품 마스터 올리기]로 종합정보 제품 정보 CSV(온도·단위CBM)를 넣으세요.' });
     if (!app.has('M07.actual')) c.push({ level: 'block', title: '산출재고가 없습니다', detail: '기초재고·입고·배송 물동량 → 산출 재고 생성 순서로 준비하세요.' });
     const pi = partition(input, rules, { 센터: (r) => [s(r.센터코드), s(r.센터명)], 부서: (r) => [String(deptCode(s(r.관리부서))), s(r.관리부서)] });
     if (alloc.length) {
@@ -82,7 +92,7 @@ export default function M08() {
   return (
     <Screen id="JTPF040080" title="보관비 배분 조회" menu="M08" tabs={TABS} tab={tab} onTab={(k) => { setTab(k); setChecked(new Set()); }}
       conds={<><MonthCond range /><TextCond label="화주코드" k="화주" conds={conds} /><TextCond label="부서" k="부서" conds={conds} /><TextCond label="센터" k="센터" conds={conds} /><TextCond label="세부항목" k="세부항목" conds={conds} /></>}
-      actions={[{ label: '원가배분', onClick: gen }, { label: '손익반영', onClick: reflect }, { label: '전체선택', onClick: () => setChecked(new Set(ed.rows)), tabs: ['input'] }]}
+      actions={[{ label: '원가배분', onClick: gen }, { label: '손익반영', onClick: reflect }, { label: '제품 마스터\n올리기', onClick: () => pmFile.current?.click(), added: true, title: '제품 마스터 CSV(종합정보 제품 정보) — 온도·단위CBM' }, { label: '전체선택', onClick: () => setChecked(new Set(ed.rows)), tabs: ['input'] }]}
       onQuery={() => { ed.reset(); app.say('1개의 테이블이 조회되었습니다.'); }}
       onNew={isEdit ? () => ed.add({ 년월: `${ymDash(month)}-01`, 원가구분: '보관비', 온도: '상온' }) : undefined}
       onSave={isEdit ? () => ed.save('보관비입력 저장') : undefined}
@@ -93,6 +103,7 @@ export default function M08() {
       checks={checks} help={<Help />}
     >
       <Grid cols={COLS[tab]} rows={rows} onView={xl.onView} check={isEdit} checked={checked} onCheck={setChecked} onEdit={isEdit ? ed.edit : undefined} />
+      <input ref={pmFile} type="file" accept=".csv,.txt,.xlsx" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) loadMaster(f); }} />
     </Screen>
   );
 }
@@ -104,12 +115,13 @@ function Help() {
       <h4>순서</h4>
       <ol>
         <li><b>보관비입력</b>: 센터 × 온도 × 세부항목 금액 (Excel Upload).</li>
-        <li><b>원가배분 → 물동량</b>: 산출재고 일평균 × 단위CBM × 가중치. 가중치는 기준관리 보관비 탭(메인센터=배송센터, 배송): 재고타입 C/D·보관, 상온이면 상온 가중치를 곱함.</li>
+        <li><b>원가배분 → 물동량</b>: 산출재고 일평균 × 단위CBM × 가중치. 가중치는 기준관리 보관비 탭(메인센터=배송센터, 배송): 재고타입 C/D·보관. 상온 가중치는 보관 CBM에만 곱함(C/D에는 안 곱함 — 종합정보 프로시저 원문).</li>
+        <li><b>제품 마스터 올리기</b>: 종합정보 제품 정보 CSV(OWNERID·ITEMID·ITEMTEMPFLAG_NAME·SALE_ITEMCBM…). 제품 온도(냉동·냉장·상온)는 여기서만 옴 — 없으면 모두 상온. 단위CBM은 그 달 원천 값이 먼저, 없을 때 마스터 값. 한 번 올리면 달과 상관없이 씀.</li>
         <li><b>원가배분 → 보관비배분</b>: 입력 금액 × (화주 CBM계 ÷ 같은 센터·온도 CBM계 합). 예: 밀양 와플대학 냉장 49.12CBM → 13.67%.</li>
         <li><b>손익생성 → 손익반영</b>: 22116 드라이아이스, 22411 창고임차료, 22412 전력비, 22423 창고관리비, 22511 감가상각비.</li>
       </ol>
       <h4>제외</h4><p>화주 제외 → 그 재고 CBM을 빼고 나머지 화주가 나눠 가짐. 센터·부서 제외 → 그 보관비 금액을 뺌.</p>
-      <h4>확인 못 한 부분</h4><p>종합정보의 일평균/월말 재고 사용 여부와 출고센터별 가중치 적용 방식은 화면으로 확정하지 못해, 메인센터 기준 가중치·일평균재고로 계산한다.</p>
+      <h4>확인 못 한 부분</h4><p>보관 수량은 종합정보 뷰 JT_CL_STORAGE_V 에서 오는데 뷰 원문이 아직 없어, 산출재고의 일별 마감재고 합으로 계산한다.</p>
     </div>
   );
 }

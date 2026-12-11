@@ -12,7 +12,7 @@ import ReasonModal, { type ReasonRequest } from '../ui/ReasonModal';
 import * as SEED from './seed';
 
 /** 월과 무관한 표 */
-const GLOBAL = new Set(['M01.head', 'M01.detail', 'M12.score', 'M12.piece', 'X.rules']);
+const GLOBAL = new Set(['M01.head', 'M01.detail', 'M12.score', 'M12.piece', 'X.rules', 'M00.product']); // M00.product: 제품 마스터(달과 무관)
 /** 2026-09 캡처 기준값 */
 const SEEDS: Record<string, Row[]> = {
   'M02.transport': SEED.SEED_M02_TRANSPORT, 'M02.storage': SEED.SEED_M02_STORAGE, 'M02.work': SEED.SEED_M02_WORK, 'M02.admin': SEED.SEED_M02_ADMIN,

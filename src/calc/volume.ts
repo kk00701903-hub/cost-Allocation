@@ -127,6 +127,23 @@ export function computeStock(ym: string, m05: readonly Row[], m06: readonly Row[
   return out.sort((a, b) => s(a.화주코드).localeCompare(s(b.화주코드)) || s(a.제품코드).localeCompare(s(b.제품코드)));
 }
 
+/**
+ * 제품 마스터(종합정보 제품 뷰, CSV: OWNERID·ITEMID·ITEMTEMPFLAG_NAME·SALE_ITEMCBM …)를 제품 속성에 덧씌운다 (2026-12-11)
+ *  - 온도: 마스터 값(냉동·냉장·상온·냉동냉장). 원천에는 온도가 없어 마스터가 유일한 출처
+ *  - 단위CBM: 배송·기초재고 등 그 달 원천 값을 먼저 쓰고, 없을 때만 마스터 값(마스터는 지금 값이라 9월과 다른 제품이 있음)
+ *  9월 대사(마스터 일부 26%만 받은 상태): 보관 CBM 일치 화주 20 → 70 / 211, (부서·화주·온도) 행 3 → 281
+ */
+export function applyProductMaster(prod: Map<string, { cbm: number; temp: string }>, master: readonly Row[]) {
+  for (const p of master) {
+    const k = `${s(p.OWNERID ?? p.화주코드)}|${s(p.ITEMID ?? p.제품코드)}`;
+    const old = prod.get(k);
+    const c = n(p.SALE_ITEMCBM ?? p.단위CBM);
+    const t = s(p.ITEMTEMPFLAG_NAME ?? p.온도);
+    prod.set(k, { cbm: old?.cbm || c, temp: t && t !== 'null' ? t : old?.temp ?? '' });
+  }
+  return prod;
+}
+
 /** 제품 속성(단위CBM, 온도) — 배송/기초재고/이고 업로드에서 모은다 */
 export function productInfo(...tables: readonly (readonly Row[])[]) {
   const m = new Map<string, { cbm: number; temp: string }>();
