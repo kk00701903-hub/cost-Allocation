@@ -10,6 +10,8 @@
 
 사용
   python make_report.py --template "261110_10월_공동물류원가배분결과.xlsx" --data "storage\\R.result%40202611.json" --month 2026-11 --out "C:\\dev\\cost\\보고서"
+노무비 요약(2026-12-11): 배분 전·후 금액이 다른 팀이 「노무비」 표에 없으면 열을 넣고(예: 화성운영팀),
+  「M」 시트(기준정보)에 없는 부서를 넣어 「나. 조정 금액」 총합계가 0 이 되게 한다.
 바꾸지 않는 것: 「1. 화성데포노무비(x)」(별도 노무비 배분 파일에서 복사하는 시트) — 전 달 값 그대로이니 직접 바꿀 것.
 """
 import argparse
@@ -119,6 +121,98 @@ def agg(raw, keys):
     return [(k, out[k]) for k in order]
 
 
+def dept_totals(raw, dept_col):
+    head = [h.strip() for h in raw["head"]]
+    ia = head.index("금액") if "금액" in head else head.index("총계")
+    idd = head.index(dept_col)
+    out = {}
+    for row in raw["rows"]:
+        d = str(row[idd] or "").strip()
+        if d and d != "[합계]":
+            out[d] = out.get(d, 0) + num(row[ia])
+    return out
+
+
+def ensure_m(wb, depts):
+    """「M」 시트(부서 → 표시 이름) A:B, E:F 에 없는 부서를 넣는다. 없으면 노무비 배분전·PV 의 VLOOKUP 이 #N/A."""
+    ws = sheet_of(wb, "M")
+    have = {str(ws.cell(r, 1).value or "").strip() for r in range(1, ws.max_row + 1)}
+    last = max([r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value not in (None, "")] or [1])
+    added = []
+    for d in depts:
+        if d in have:
+            continue
+        last += 1
+        for c in (1, 2, 5, 6):
+            ws.cell(last, c).value = d
+            src = ws.cell(last - 1, c)
+            if src.has_style:
+                ws.cell(last, c)._style = src._style
+        added.append(d)
+    return added
+
+
+def ensure_labor_cols(wb, before, after):
+    r"""「노무비」 요약표(배분전 C~, 배분후 K~, 조정 C~)에 배분 전·후가 다른데 빠진 팀 열을 넣고 수식을 다시 쓴다.
+    틀 모양(2026-10·11월): 7행 팀 이름, 8~12행 항목(10행 용역비), 13행 총합계, 17행 조정 머리글, 18~21행 조정, 22행 총합계."""
+    ws = sheet_of(wb, "노무비")
+    if str(ws["B7"].value or "").strip() != "항목":
+        return [], "노무비 시트 모양이 달라 열을 넣지 않음(확인 필요)"
+    L = openpyxl.utils.get_column_letter
+    teams, c = [], 3
+    while str(ws.cell(7, c).value or "").strip() not in ("총합계", ""):
+        teams.append(str(ws.cell(7, c).value).strip())
+        c += 1
+    missing = [d for d in sorted(set(before) | set(after), key=lambda d: -abs(after.get(d, 0) - before.get(d, 0)))
+               if d not in teams and round(after.get(d, 0) - before.get(d, 0)) != 0]
+    if not missing:
+        return [], ""
+    n0 = len(teams)
+    # 열 넣기: 배분전 총합계 앞, 배분후 총합계 앞 (오른쪽 칸·서식·열 너비가 함께 밀림)
+    def insert(at, k):
+        widths = {L(i): ws.column_dimensions[L(i)].width for i in range(at, ws.max_column + 1) if L(i) in ws.column_dimensions}
+        ws.insert_cols(at, k)
+        for col in widths:
+            del ws.column_dimensions[col]
+        for col, w in widths.items():
+            ws.column_dimensions[L(openpyxl.utils.column_index_from_string(col) + k)].width = w
+        for i in range(at, at + k):
+            for r in range(1, 30):
+                src = ws.cell(r, at - 1)
+                if src.has_style:
+                    ws.cell(r, i)._style = src._style
+    k = len(missing)
+    insert(3 + n0, k)                 # 배분전 총합계 앞
+    teams = teams + missing
+    n = len(teams)
+    b0, bt = 3, 3 + n                 # 배분전 팀 첫 열, 총합계 열
+    a_lab = bt + 2                    # 배분후 「항목」 열
+    insert(a_lab + 1 + n0, k)         # 배분후 총합계 앞
+    a0, at_ = a_lab + 1, a_lab + 1 + n
+    rng = lambda c0, c1: f"{L(c0)}{{r}}:{L(c1)}{{r}}"
+    for i, t in enumerate(teams):
+        cb, ca = L(b0 + i), L(a0 + i)
+        ws[f"{cb}7"] = t
+        ws[f"{ca}7"] = f"=+{cb}7"
+        ws[f"{cb}10"] = f"=+VLOOKUP({cb}$7,'1. 노무비 배분전'!$A:$B,2,FALSE)"
+        ws[f"{ca}10"] = f"=+VLOOKUP({ca}$7,'3. PV'!$D:$E,2,FALSE)"
+        ws[f"{cb}13"] = f"=SUM({cb}8:{cb}12)"
+        ws[f"{ca}13"] = f"=SUM({ca}8:{ca}12)"
+        ws[f"{cb}17"] = f"=+{cb}7"
+        for r in range(18, 22):
+            ws[f"{cb}{r}"] = f"=+{ca}{r - 10}-{cb}{r - 10}"
+        ws[f"{cb}22"] = f"=SUM({cb}18:{cb}21)"
+    for r in range(8, 14):
+        ws.cell(r, bt).value = f"=SUM({rng(b0, bt - 1).format(r=r)})"
+        ws.cell(r, at_).value = f"=SUM({rng(a0, at_ - 1).format(r=r)})"
+    for r in range(18, 22):
+        ws.cell(r, bt).value = f"=+{L(at_)}{r - 10}-{L(bt)}{r - 10}"
+    ws.cell(7, bt).value = ws.cell(7, at_).value = ws.cell(17, bt).value = "총합계"
+    ws.cell(22, bt).value = f"=SUM({rng(b0, bt - 1).format(r=22)})"
+    # 4·6행 제목(<배분후>, (1. 화성데포외 (배분후))은 insert_cols 로 함께 밀려 제자리에 있음
+    return missing, ""
+
+
 def write_pivot(ws, top, c_dept, c_item, c_val, rows, concat_col=None, val_col=None, min_end=0, total_first=True):
     """피벗 요약 칸 다시 쓰기: total_first 이면 맨 위 ' ' 합계 줄과 (비어 있음) 줄을 둔다(전 달 모양 그대로)."""
     # 지우기
@@ -198,6 +292,17 @@ def main():
         for rr in range(4, 22):
             ws.cell(rr, 4).value = f"=+VLOOKUP(A{rr},M!E:F,2,FALSE)"
         notes.append(f"PV 노무비 합계 {t:,.0f}")
+    if "lab0" in raw and "lab1" in raw:
+        before, after = dept_totals(raw["lab0"], "관리부서"), dept_totals(raw["lab1"], "부서명")
+        added = ensure_m(wb, sorted(set(before) | set(after)))
+        if added:
+            notes.append(f"M 시트(기준정보)에 부서 넣음: {', '.join(added)}")
+        cols, warn = ensure_labor_cols(wb, before, after)
+        if cols:
+            notes.append(f"노무비 요약표에 팀 열 넣음: {', '.join(cols)}")
+        if warn:
+            notes.append(warn)
+        notes.append(f"노무비 조정 총합계 {sum(after.values()) - sum(before.values()):,.0f} (배분전 {sum(before.values()):,.0f} / 배분후 {sum(after.values()):,.0f})")
     # 피벗 칸은 위에서 직접 계산해 넣음(부서명을 줄마다 반복하는 전 달 모양 그대로 — 요약 시트 VLOOKUP 이 이 모양에 맞춰져 있음).
     # 엑셀에서 피벗 [새로 고침]을 누르면 같은 값으로 다시 만들어짐. 열 때 자동 새로 고침은 끔(모양이 바뀌면 VLOOKUP 이 깨질 수 있음).
     for ws in wb.worksheets:
