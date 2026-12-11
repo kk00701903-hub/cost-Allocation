@@ -67,7 +67,7 @@ export default function M08() {
     if (!input.length) c.push({ level: 'block', title: '보관비입력이 없습니다', detail: '원천 금액(센터·부서·온도·세부항목)을 Excel Upload 하세요. 9월 종합정보는 115행 1,404,039,557원.' });
     else c.push({ level: 'ok', title: `보관비입력 ${input.length}행 ${sumCol(input, '총계').toLocaleString()}원` });
     const pmN = app.rows('M00.product').length;
-    c.push(pmN ? { level: 'ok', title: `제품 마스터 ${pmN.toLocaleString()}행 — 온도는 마스터 값` } : { level: 'warn', title: '제품 마스터가 없습니다 — 모든 제품을 상온으로 계산', detail: '[제품 마스터 올리기]로 종합정보 제품 정보 CSV(온도·단위CBM)를 넣으세요.' });
+    c.push(pmN ? { level: 'ok', title: `제품 마스터 ${pmN.toLocaleString()}행 — 온도는 마스터 값` } : { level: 'warn', title: '제품 마스터가 없습니다 — 제품코드 규칙(CC1…상온·CC3…냉동·CC4…냉장)으로 추정, 나머지는 상온', detail: '[제품 마스터 올리기]로 종합정보 제품 정보 CSV(공통 제품 9006 포함, 온도·단위CBM)를 넣으세요.' });
     if (!app.has('M07.actual')) c.push({ level: 'block', title: '산출재고가 없습니다', detail: '기초재고·입고·배송 물동량 → 산출 재고 생성 순서로 준비하세요.' });
     const pi = partition(input, rules, { 센터: (r) => [s(r.센터코드), s(r.센터명)], 부서: (r) => [String(deptCode(s(r.관리부서))), s(r.관리부서)] });
     if (alloc.length) {
@@ -116,7 +116,7 @@ function Help() {
       <ol>
         <li><b>보관비입력</b>: 센터 × 온도 × 세부항목 금액 (Excel Upload).</li>
         <li><b>원가배분 → 물동량</b>: 산출재고 일평균 × 단위CBM × 가중치. 가중치는 기준관리 보관비 탭(메인센터=배송센터, 배송): 재고타입 C/D·보관. 상온 가중치는 보관 CBM에만 곱함(C/D에는 안 곱함 — 종합정보 프로시저 원문).</li>
-        <li><b>제품 마스터 올리기</b>: 종합정보 제품 정보 CSV(OWNERID·ITEMID·ITEMTEMPFLAG_NAME·SALE_ITEMCBM…). 제품 온도(냉동·냉장·상온)는 여기서만 옴 — 없으면 모두 상온. 단위CBM은 그 달 원천 값이 먼저, 없을 때 마스터 값. 한 번 올리면 달과 상관없이 씀.</li>
+        <li><b>제품 마스터 올리기</b>: 종합정보 제품 정보 CSV(OWNERID·ITEMID·ITEMTEMPFLAG_NAME·SALE_ITEMCBM…). 제품 온도(냉동·냉장·상온)는 여기서 옴. 화주 자기 행이 없으면 공통 제품(9006 유통2 등) 행을 쓰고, 마스터 어디에도 없는 제품은 종합정보처럼 보관비에서 뺌. 마스터가 없으면 제품코드 규칙(CC1…·TT1… 상온, CC3… 냉동, CC4… 냉장)으로 추정, 그 밖은 상온. 단위CBM은 그 달 원천 값이 먼저, 없을 때 마스터 값. 한 번 올리면 달과 상관없이 씀.</li>
         <li><b>원가배분 → 보관비배분</b>: 입력 금액 × (화주 CBM계 ÷ 같은 센터·온도 CBM계 합). 예: 밀양 와플대학 냉장 49.12CBM → 13.67%.</li>
         <li><b>손익생성 → 손익반영</b>: 22116 드라이아이스, 22411 창고임차료, 22412 전력비, 22423 창고관리비, 22511 감가상각비.</li>
       </ol>

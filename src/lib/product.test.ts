@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readProductMaster } from './excel';
-import { applyProductMaster } from '../calc/volume';
+import { applyProductMaster, tempFromCode } from '../calc/volume';
 
 const CSV = `OWNERID,OWNERNAME,ITEMID,ITEMNAME,ITEMTEMPFLAG,ITEMTEMPFLAG_NAME,SALE_UNITQTY,SALE_ITEMCBM,SALE_PACKUNIT,STOCKTYPE,STOCKTYPE_NAME,STATUS,STATUS_NAME,UPDATED
 1762,(주)미트벨리,A1,냉동 제품,3,냉동,1,0.02,EA,1,보관,1,정상품,2024/01/10 오후 1:15:15
@@ -22,5 +22,28 @@ describe('제품 마스터', () => {
     expect(prod.get('1762|A1')).toEqual({ cbm: 0.5, temp: '냉동' });
     expect(prod.get('1762|A2')).toEqual({ cbm: 0.03, temp: '상온' });
     expect(prod.get('1762|A3')).toEqual({ cbm: 0.04, temp: '냉장' });
+  });
+  it('자기 화주 행이 없으면 공통 제품(9006 등) 행, 어디에도 없으면 missing', () => {
+    const master = [
+      { OWNERID: '9006', ITEMID: ' CC310001', ITEMTEMPFLAG_NAME: '냉동', SALE_ITEMCBM: '0.01' },
+      { OWNERID: '9006', ITEMID: 'CC110002', ITEMTEMPFLAG_NAME: '상온', SALE_ITEMCBM: '0.02' },
+      { OWNERID: '9006', ITEMID: 'X9', ITEMTEMPFLAG_NAME: '냉장', SALE_ITEMCBM: '0.03' },
+      { OWNERID: '3000', ITEMID: 'X9', ITEMTEMPFLAG_NAME: '상온', SALE_ITEMCBM: '0.04' },
+      { OWNERID: '3000', ITEMID: 'Y1', ITEMTEMPFLAG_NAME: '냉동', SALE_ITEMCBM: '0.05' },
+    ];
+    const prod = new Map<string, { cbm: number; temp: string; missing?: boolean }>([
+      ['3500|CC310001', { cbm: 0.5, temp: '' }], ['3500|CC110002', { cbm: 0, temp: '' }],
+      ['3000|X9', { cbm: 0, temp: '' }], ['3600|X9', { cbm: 0, temp: '' }], ['3500|ZZ1', { cbm: 0.1, temp: '' }],
+    ]);
+    applyProductMaster(prod, master);
+    expect(prod.get('3500|CC310001')).toEqual({ cbm: 0.5, temp: '냉동' });
+    expect(prod.get('3500|CC110002')).toEqual({ cbm: 0.02, temp: '상온' });
+    expect(prod.get('3000|X9')).toEqual({ cbm: 0.04, temp: '상온' }); // 자기 화주 행 우선
+    expect(prod.get('3600|X9')).toEqual({ cbm: 0.03, temp: '냉장' }); // 제품이 가장 많은 화주(9006) 행
+    expect(prod.get('3500|ZZ1')?.missing).toBe(true);
+  });
+  it('마스터가 없을 때 제품코드 규칙으로 온도 추정', () => {
+    expect([tempFromCode('CC112879'), tempFromCode('CC313756'), tempFromCode('CC410188'), tempFromCode('TT310104'), tempFromCode('QQ110037'), tempFromCode('305112'), tempFromCode('CC5123')])
+      .toEqual(['상온', '냉동', '냉장', '냉동', '상온', '', '']);
   });
 });
