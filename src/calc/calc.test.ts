@@ -8,6 +8,7 @@ import { SEED_M10_INPUT, SEED_M10_UPLOAD, SEED_M10_DEPTADJ, SEED_M11_INPUT } fro
 import { adjustRows, deptAdjust, deptAlloc, delivBasisFromTrips, routesFromTrips, shipperAlloc, trunkPnl, T_ITEMS, type Route } from './trunk';
 import { deliveryAlloc, deliveryPnl, generalRows, roundCS, transportRows } from './delivery';
 import { computeStock } from './volume';
+import { storageVolume } from './storage';
 import { laborShipper, workload } from './labor';
 import { activeRules, partition } from '../lib/exclude';
 import { n, sum, sumCol } from '../lib/util';
@@ -149,6 +150,16 @@ describe('재고·노무비·제외', () => {
     const d = (sh: string, it: string) => ({ 화주코드: sh, 제품코드: it, 배송센터: 'S512', 배송일: '2026-09-10', UOM: 'EA / 1', 재고타입: '보관', 포장: 1, 낱개: 0 });
     const out = computeStock('202609', [], [], [d('1762', 'X'), d('3773', 'A'), d('3773', 'CC1'), d('3773', '11004212'), d('3987', 'Z')], [], [], [], 't', heads, master);
     expect(out.map((r) => `${r.화주코드}|${r.제품코드}`)).toEqual(['3773|A', '3773|CC1', '3987|Z']);
+  });
+  it('보관비 물동량: 메인 아닌 센터 C/D 관리부서 = 고객사 관리(일반주문) 운영부서 → 센터 운영부서, 센터 목록에 없는 센터 C/D 제외, 마스터에 없는 제품 제외', () => {
+    const w = [['E501', 'E501'], ['E501', 'K501'], ['E501', 'M501'], ['E501', 'Q504']].map(([m, d]) => ({ 메인센터: m, 배송센터: d, 출고구분: '배송', 보관: 1.5, 'C/D': 1, 상온: 1.5, 운영부서명: '이천운영팀', 사용여부: 'Y' }));
+    const heads = [{ 화주코드: '4009', 메인센터: 'E501' }];
+    const centers = [{ 배송센터: 'E501', 운영부서명: '이천운영팀' }, { 배송센터: 'K501', 운영부서명: '김해운영1팀' }, { 배송센터: 'M501', 운영부서명: '밀양센터' }];
+    const details = [{ 화주코드: '4009', 배송센터: 'M501', 주문타입: '일반주문', 운영부서: '밀양센터(표)', 입고여부: 'N' }];
+    const d = (c: string, it: string) => ({ 화주코드: '4009', 배송센터: c, 제품코드: it, UOM: 'BOX / 1', 재고타입: 'C/D', 포장: 2, 낱개: 0, 단위CBM: 0.1 });
+    const prod = new Map<string, { cbm: number; temp: string; missing?: boolean }>([['4009|A', { cbm: 0.1, temp: '냉장' }], ['4009|B', { cbm: 0.1, temp: '상온', missing: true }]]);
+    const v = storageVolume([], w, heads, prod, centers, 't', [d('K501', 'A'), d('M501', 'A'), d('Q504', 'A'), d('K501', 'B')], details);
+    expect(v.map((r) => [r.출고센터, r.관리부서, r.온도, r['C/D CBM']])).toEqual([['K501', '김해운영1팀', '냉장', 0.2], ['M501', '밀양센터(표)', '냉장', 0.2]]);
   });
   it('노무비: 관리부서 도급료 × 작업량 비율, 합계 보존', () => {
     const work: Row[] = [{ 화주코드: 'A', 부서명: '화성운영팀', 출고센터명: '화성(3PL)', 출고구분: '배송', 계: 24 }, { 화주코드: 'B', 부서명: '화성운영팀', 출고센터명: '화성(3PL)', 출고구분: '배송', 계: 238053 }];

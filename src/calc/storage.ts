@@ -7,8 +7,8 @@
  *            C/D CBM = C/D 계 × 단위CBM × C/D가중치  (상온 가중치는 보관에만 — 2026-12-11 받은 프로시저 BCKNL_CL_PL_STORAGE_NEW 원문:
  *              CBM0 = ITEMCBM × 보관수량 × KEEPING × DECODE(제품온도 1(상온), 상온가중치, 1), CBM1 = ITEMCBM × C/D수량 × CD)
  *            → 9월 대사: 화주 211곳 중 C/D CBM 일치 105 → 169곳 → (C/D 관리부서·운송비 목록 없는 센터 제외 반영) 192곳
- *    - 관리부서: 메인센터 행은 가중치 행의 운영부서, 메인이 아닌 센터의 C/D는 그 센터의 운영부서(운송비 센터 목록)
- *      (남은 예외: 경산 메인 3780 의 제주 S507 C/D 4.9 CBM 은 종합정보가 오산운영1팀으로 잡음 — 규칙 미확인)
+ *    - 관리부서: 메인센터 행은 가중치 행의 운영부서, 메인이 아닌 센터의 C/D는 고객사 관리 오른쪽 표(일반주문)의 운영부서
+ *      → 없으면 그 센터의 운영부서(운송비 센터 목록) (3780 제주 S507 은 표에 오산운영1팀, 센터 목록엔 화성운영팀 — 종합정보는 오산운영1팀)
  *      (예: 이천 메인 화주의 부산 C/D → 김해운영1팀, 밀양 C/D → 밀양센터. 화성 메인 화주의 강릉·천안1 C/D는 화성운영팀)
  *      9월 대사(2026-12-11): (부서·화주·온도) 행 일치 834 → 1,278 / 1,466
  *    (9월 가토미작 136행 같음)
@@ -26,6 +26,8 @@ export const STORAGE_ACCT: Record<string, string> = { 드라이아이스: '22116
 
 export function storageVolume(stock: readonly Row[], weights: readonly Row[], heads: readonly Row[], prod: Map<string, { cbm: number; temp: string; missing?: boolean }>, centers: readonly Row[], stamp: string, m03: readonly Row[] = [], details: readonly Row[] = []): Row[] {
   // 고객사 관리 오른쪽 표에서 일반주문 입고여부 Y인 배송센터는 재고를 두는 센터 → 그 센터 배송은 C/D가 아니다 (9월 가토미작 S507·S512 확인)
+  // 메인이 아닌 센터의 C/D 관리부서 = 고객사 관리 오른쪽 표(일반주문)의 운영부서 (9월: 3780 제주 S507 → 오산운영1팀, 4009 부산 → 김해운영1팀, 밀양 → 밀양센터)
+  const detailDept = new Map(details.filter((d) => s(d.주문타입) === '일반주문' && s(d.운영부서)).map((d) => [`${s(d.화주코드)}|${s(d.배송센터)}`, s(d.운영부서)]));
   const stockCenter = new Set(details.filter((d) => s(d.주문타입) === '일반주문' && s(d.입고여부) === 'Y').map((d) => `${s(d.화주코드)}|${s(d.배송센터)}`));
   const w = new Map(weights.filter((x) => s(x.사용여부) !== 'N').map((x) => [`${s(x.메인센터)}|${s(x.배송센터)}|${s(x.출고구분)}`, x]));
   const head = new Map(heads.map((h) => [s(h.화주코드), h]));
@@ -74,7 +76,7 @@ export function storageVolume(stock: readonly Row[], weights: readonly Row[], he
     const boCbm = a.boEa * u * bo * room, cdCbm = a.cdEa * u * cd; // C/D 에는 상온 가중치를 곱하지 않는다(프로시저 BCKNL_CL_PL_STORAGE_NEW: CBM1 = ITEMCBM × C/D 수량 × CD)
     out.push({
       화주코드: r.화주코드, 화주명: r.화주명, 메인센터: a.main, 메인센터명: cname.get(a.main) ?? '', 출고센터: a.center, 출고센터명: cname.get(a.center) ?? '',
-      관리부서: (a.center !== a.main && cdept.get(a.center)) || s(wr?.운영부서명) || cdept.get(a.center) || s(head.get(s(r.화주코드))?.관리부서) || '',
+      관리부서: (a.center !== a.main && (detailDept.get(`${s(r.화주코드)}|${a.center}`) || cdept.get(a.center))) || s(wr?.운영부서명) || cdept.get(a.center) || s(head.get(s(r.화주코드))?.관리부서) || '',
       출고구분: '배송', 제품코드: r.제품코드, 제품명: r.제품명, UOM: r.UOM, 보관구분: '보관', 온도: temp, 단위CBM: u,
       '보관 포장': a.boP, '보관 EA': a.boE, '보관 계': a.boEa, '보관 가중치': bo, 상온: room, '보관 CBM': boCbm,
       'C/D 포장': a.cdP, 'C/D EA': a.cdE, 'C/D 계': a.cdEa, 'C/D 가중치': cd, 'C/D CBM': cdCbm,
