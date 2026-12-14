@@ -13,7 +13,7 @@ const TABS = [{ key: 'acc', title: '메뉴별 정확도(9월 대사)' }, { key: 
 
 const ACC_COLS: Col[] = [
   { k: '메뉴', w: 140 }, { k: '항목', w: 180 },
-  { k: '행 일치율(%)', w: 90, type: 'pct', dec: 1, bg: '#eef4fb' }, { k: '금액 일치율(%)', w: 100, type: 'pct', dec: 2, bg: '#eef4fb' }, { k: '판정', w: 90, align: 'c' },
+  { k: '행 일치율(%)', w: 90, type: 'pct', dec: 2, bg: '#eef4fb' }, { k: '금액 일치율(%)', w: 100, type: 'pct', dec: 2, bg: '#eef4fb' }, { k: '판정', w: 90, align: 'c' },
   { k: '같은 행', w: 80, type: 'int' }, { k: '전체 행', w: 80, type: 'int' }, { k: '비교 단위', w: 170 },
   { k: '남은 차이 원인', w: 420 }, { k: '풀리는 방법', w: 240 },
 ];
@@ -21,6 +21,8 @@ const SELF_COLS: Col[] = [
   { k: '메뉴', w: 150 }, { k: '점검', w: 300 }, { k: '기준 값', w: 140, type: 'int' }, { k: '비교 값', w: 140, type: 'int' },
   { k: '차이', w: 110, type: 'int' }, { k: '허용 차이', w: 90, type: 'int' }, { k: '결과', w: 100, align: 'c' }, { k: '설명', w: 360 },
 ];
+/** 소수 둘째 자리 반올림 — 다 맞지 않았는데 100.00 으로 보이지 않게 99.99 로 막음 (2026-12-14: 전에는 첫째 자리 버림이라 99.79→99.7 처럼 낮게 보였음) */
+const pct2 = (ok: number, all: number) => { const v = Math.round((ok / all) * 10000) / 100; return ok < all && v >= 100 ? 99.99 : v; };
 const T5 = ['월임용차료', '도로비', '유류대', '추가변동수당', '구간용차료'];
 
 export default function A01() {
@@ -34,7 +36,7 @@ export default function A01() {
     const v = r.맞음 == null ? (r.메뉴.includes('추가배분') ? '대조 자료 없음' : '계산 없음') : verdict(rowPct, r.금액);
     return {
       메뉴: r.메뉴, 항목: r.항목, '비교 단위': r.단위, '같은 행': r.맞음 ?? '', '전체 행': r.전체 ?? '',
-      '행 일치율(%)': rowPct == null ? '' : Math.floor(rowPct * 10) / 10, '금액 일치율(%)': r.금액 ?? '',
+      '행 일치율(%)': rowPct == null ? '' : pct2(r.맞음!, r.전체!), '금액 일치율(%)': r.금액 ?? '',
       판정: v, '남은 차이 원인': r.원인, '풀리는 방법': r.해결,
     };
   }), []);
