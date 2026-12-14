@@ -56,7 +56,7 @@ export default function N00({ open }: { open: (menu: string) => void }) {
                   <button type="button" key={nd.name} className={`card ${state === '완료' ? 'done' : state === '없음' ? 'none' : 'stale'}`} onClick={() => open(nd.menu)}
                     title={m ? `${m.at} ${m.who}` : ''}>
                     <div className="cl">{nd.label}</div>
-                    <div className="cs">{state}{count(nd.name) ? ` · ${count(nd.name).toLocaleString()}행` : ''}</div>
+                    <div className="cs">{state}</div>
                     <div className="cm">{MENU_NAME[nd.menu]}{m ? ` · ${m.at.slice(5, 16)} ${m.who}` : nd.how === 'upload' ? ' · Excel Upload' : nd.how === 'gen' ? ' · 생성' : ''}</div>
                   </button>
                 );

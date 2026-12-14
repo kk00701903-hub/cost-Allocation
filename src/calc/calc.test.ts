@@ -8,6 +8,7 @@ import { SEED_M10_INPUT, SEED_M10_UPLOAD, SEED_M10_DEPTADJ, SEED_M11_INPUT } fro
 import { adjustRows, deptAdjust, deptAlloc, delivBasisFromTrips, routesFromTrips, shipperAlloc, trunkPnl, T_ITEMS, type Route } from './trunk';
 import { deliveryAlloc, deliveryPnl, generalRows, roundCS, transportRows } from './delivery';
 import { computeStock } from './volume';
+import { storageVolume } from './storage';
 import { laborShipper, workload } from './labor';
 import { activeRules, partition } from '../lib/exclude';
 import { n, sum, sumCol } from '../lib/util';
@@ -27,8 +28,10 @@ describe('9월 운행실적·권역 판정 (간선비 권역조정 앱과 같은
     res.forEach((x) => c[x.v]++);
     expect(c).toEqual({ 배송: 91045, 권역내: 551, 권역간: 160, 확인필요: 0 });
   });
-  it('권역조정 기본(4개 팀 제외) 10행 161,504,800원', () => {
-    const rows = adjustRows(trips, res, st.alloc, '202609', 't');
+  it('9월 권역조정(밀양·오산1·오산2·이천 제외) 10행 161,504,800원', () => {
+    // 9월 당시 팀 설정. 기본값은 2026-12-10부터 오산운영1팀 대상, 호남운영팀·김해운영2팀 제외로 바뀜
+    const sepAlloc = { ...st.alloc, 오산운영1팀: false, 호남운영팀: true, 김해운영2팀: true };
+    const rows = adjustRows(trips, res, sepAlloc, '202609', 't');
     expect(rows.length).toBe(10);
     expect(sum(rows.filter((r) => r.이고구분 === '권역내').map(tot))).toBe(161504800);
     expect(sum(rows.map(tot))).toBe(0);
@@ -140,6 +143,23 @@ describe('재고·노무비·제외', () => {
     expect(out[0].보관센터).toBe('U501');
     expect(out[0].재고타입).toBe('C/D');
     expect(out[0]['산출재고 포장']).toBe(1885);
+  });
+  it('산출재고: 보관여부 N 화주 제외, 제품 마스터(자기·공통 9006)에 없는 제품 제외 — 마스터에 행이 없는 화주는 그대로', () => {
+    const heads = [{ 화주코드: '1762', 메인센터: 'K501', 보관여부: 'N' }, { 화주코드: '3773', 메인센터: 'S512', 보관여부: 'Y' }, { 화주코드: '3987', 메인센터: 'S512', 보관여부: 'Y' }];
+    const master = [{ OWNERID: '3773', ITEMID: 'A' }, { OWNERID: '9006', ITEMID: 'CC1' }, { OWNERID: '9006', ITEMID: 'CC2' }, { OWNERID: '4032', ITEMID: '11004212' }];
+    const d = (sh: string, it: string) => ({ 화주코드: sh, 제품코드: it, 배송센터: 'S512', 배송일: '2026-09-10', UOM: 'EA / 1', 재고타입: '보관', 포장: 1, 낱개: 0 });
+    const out = computeStock('202609', [], [], [d('1762', 'X'), d('3773', 'A'), d('3773', 'CC1'), d('3773', '11004212'), d('3987', 'Z')], [], [], [], 't', heads, master);
+    expect(out.map((r) => `${r.화주코드}|${r.제품코드}`)).toEqual(['3773|A', '3773|CC1', '3987|Z']);
+  });
+  it('보관비 물동량: 메인 아닌 센터 C/D 관리부서 = 고객사 관리(일반주문) 운영부서 → 센터 운영부서, 센터 목록에 없는 센터 C/D 제외, 마스터에 없는 제품 제외', () => {
+    const w = [['E501', 'E501'], ['E501', 'K501'], ['E501', 'M501'], ['E501', 'Q504']].map(([m, d]) => ({ 메인센터: m, 배송센터: d, 출고구분: '배송', 보관: 1.5, 'C/D': 1, 상온: 1.5, 운영부서명: '이천운영팀', 사용여부: 'Y' }));
+    const heads = [{ 화주코드: '4009', 메인센터: 'E501' }];
+    const centers = [{ 배송센터: 'E501', 운영부서명: '이천운영팀' }, { 배송센터: 'K501', 운영부서명: '김해운영1팀' }, { 배송센터: 'M501', 운영부서명: '밀양센터' }];
+    const details = [{ 화주코드: '4009', 배송센터: 'M501', 주문타입: '일반주문', 운영부서: '밀양센터(표)', 입고여부: 'N' }];
+    const d = (c: string, it: string) => ({ 화주코드: '4009', 배송센터: c, 제품코드: it, UOM: 'BOX / 1', 재고타입: 'C/D', 포장: 2, 낱개: 0, 단위CBM: 0.1 });
+    const prod = new Map<string, { cbm: number; temp: string; missing?: boolean }>([['4009|A', { cbm: 0.1, temp: '냉장' }], ['4009|B', { cbm: 0.1, temp: '상온', missing: true }]]);
+    const v = storageVolume([], w, heads, prod, centers, 't', [d('K501', 'A'), d('M501', 'A'), d('Q504', 'A'), d('K501', 'B')], details);
+    expect(v.map((r) => [r.출고센터, r.관리부서, r.온도, r['C/D CBM']])).toEqual([['K501', '김해운영1팀', '냉장', 0.2], ['M501', '밀양센터(표)', '냉장', 0.2]]);
   });
   it('노무비: 관리부서 도급료 × 작업량 비율, 합계 보존', () => {
     const work: Row[] = [{ 화주코드: 'A', 부서명: '화성운영팀', 출고센터명: '화성(3PL)', 출고구분: '배송', 계: 24 }, { 화주코드: 'B', 부서명: '화성운영팀', 출고센터명: '화성(3PL)', 출고구분: '배송', 계: 238053 }];

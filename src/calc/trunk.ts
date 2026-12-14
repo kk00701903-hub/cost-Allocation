@@ -293,6 +293,15 @@ export function adjustRows(trips: readonly Trip[], res: readonly Judged[], alloc
   return out;
 }
 
+/** 간선비업로드 행 → 종합정보 업로드 파일 행(샘플 양식: 실적년월 숫자 YYYYMM, 부서 = 부서코드, 부서명·합계 없음) */
+export function uploadFileRows(up: readonly Row[]): Row[] {
+  return up.map((r) => {
+    const o: Row = { 실적년월: Number(s(r.실적월).replace(/-/g, '').slice(0, 6)), 부서: n(r.부서코드), 비용구분: s(r.비용구분) || '간선비', 이고구분: s(r.이고구분) };
+    T_ITEMS.forEach((k) => { o[k] = n(r[k]); });
+    return o;
+  });
+}
+
 /** 간선비업로드 행 → 간선비입력 EXCEL 행 */
 export function uploadToInput(up: Row, ym: string): Row {
   const o: Row = { 실적월: `${ym.slice(0, 4)}-${ym.slice(4)}-01`, 부서: n(up.부서코드), 부서명: up.부서명, 비용구분: '간선비', 이고구분: up.이고구분 };

@@ -84,10 +84,10 @@ export function M01() {
       </div>}
     >
       <div className="split">
-        <div className="pane"><Grid cols={C.M01_HEAD} rows={heads} onView={xl.onView} check checked={chkH} onCheck={setChkH} onEdit={head.edit} onPick={setPick} picked={pick} /></div>
+        <div className="pane"><Grid cols={C.M01_HEAD} rows={heads} onView={xl.onView} check checked={chkH} onCheck={setChkH} onEdit={head.edit} onPick={setPick} picked={pick} empty="고객사가 없습니다" /></div>
         <div className="pane">
           <div className="panebar">
-            <b>{pick ? `${s(pick.화주코드)} ${s(pick.화주명)}` : '왼쪽에서 화주를 고르세요'}</b>
+            <b className="panebar-title">{pick ? `${s(pick.화주코드)} ${s(pick.화주명)}` : '왼쪽에서 화주를 고르세요'}</b>
             <span className="grow" />
             <button type="button" disabled={!pick} onClick={() => pick && det.add({ 화주코드: pick.화주코드, 주문타입: '일반주문', 배송물동량: 'Y', 출고구분: '배송', 이고여부: 'N', 입고여부: 'N' })}>행추가</button>
             <button type="button" disabled={!chkD.size} onClick={() => { det.remove(chkD); setChkD(new Set()); }}>행삭제</button>
@@ -95,7 +95,15 @@ export function M01() {
             <button type="button" onClick={() => det.save('배송센터 설정 저장')} className={det.dirty ? 'dirty' : ''}>저장</button>
             <button type="button" disabled={!chkD.size} onClick={async () => { if (!window.confirm(`체크한 ${chkD.size}행을 삭제하고 저장합니다.`)) return; const rest = det.rows.filter((r) => !chkD.has(r)); setChkD(new Set()); await app.put('M01.detail', rest, `배송센터 설정 ${chkD.size}행 삭제`, 'M01'); det.reset(); }}>삭제</button>
           </div>
-          <Grid cols={C.M01_DETAIL} rows={details} check checked={chkD} onCheck={setChkD} onEdit={det.edit} />
+          <Grid
+            cols={C.M01_DETAIL}
+            rows={details}
+            check
+            checked={chkD}
+            onCheck={setChkD}
+            onEdit={det.edit}
+            empty={pick ? '이 화주의 배송센터 설정이 없습니다' : '왼쪽에서 화주를 선택하세요'}
+          />
         </div>
       </div>
     </Screen>

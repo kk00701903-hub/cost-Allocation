@@ -30,8 +30,9 @@ export function defaultJudgeSettings(centers: JudgeSettings['centers']): JudgeSe
     hubs: ['오산센터(유통1)', '아라리(집하)'],
     masterOverrides: { '3PL공통|부산센터(김해)|부산센터(김해)': '권역내' },
     alloc: {
-      밀양센터: false, 오산운영1팀: false, 오산운영2팀: false, 이천운영팀: false,
-      화성운영팀: true, 호남운영팀: true, 김해운영2팀: true, 경산운영팀: true, 김해운영1팀: true,
+      밀양센터: false, 오산운영1팀: true, 오산운영2팀: false, 이천운영팀: false,  // 오산운영1팀: 2026-12-10 사용자 요청으로 원가배부 대상에 넣음
+      화성운영팀: true, 호남운영팀: false,  // 호남운영팀: 2026-12-10 사용자 요청으로 원가배부에서 뺌
+      김해운영2팀: false, 경산운영팀: true, 김해운영1팀: true,  // 김해운영2팀: 2026-12-10 사용자 요청으로 원가배부에서 뺌
     },
   };
 }

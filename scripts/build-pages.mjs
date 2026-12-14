@@ -49,12 +49,14 @@ try {
   Referrer-Policy: strict-origin-when-cross-origin
 
 /sw.js
-  Cache-Control: no-cache
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  CDN-Cache-Control: no-store
   Service-Worker-Allowed: /
 
 /manifest.webmanifest
   Content-Type: application/manifest+json
-  Cache-Control: no-cache
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  CDN-Cache-Control: no-store
 `,
   );
   // SPA-ish fallback: Next trailingSlash export already emits folders; keep 404.html from Next

@@ -13,3 +13,8 @@ Thumbs.db
 *.log
 .vercel
 coverage
+
+dist-local/
+dist-exe/
+dist-jette/
+dist-jette.zip

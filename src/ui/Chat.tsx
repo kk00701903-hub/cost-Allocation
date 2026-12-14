@@ -4,11 +4,15 @@ import { useApp } from '../lib/store';
 import { NODES, nodeState } from '../lib/flow';
 import { DEPTS } from '../lib/judge';
 import { localAssist } from '../lib/localAssist';
+import { KNOWLEDGE } from '../lib/knowledge';
+import { PROVIDER_NAME, loadBrowserAi, streamChat, type AiProvider } from '../lib/ai';
 import { s, sumCol, ymDash } from '../lib/util';
 
 interface Msg { role: 'user' | 'assistant'; content: string }
 const QUICK = ['이 화면 검증 결과를 설명해줘', '이번 달 다음에 뭘 해야 해?', '간선비 화주별 배분 산식을 예시로 알려줘', '배분 제외 기준은 어떻게 쓰면 돼?'];
-const isLocalStore = () => (process.env.NEXT_PUBLIC_STORAGE || 'server') === 'local';
+const isLocalStore = () => (process.env.NEXT_PUBLIC_STORAGE || 'server') !== 'server'; // local·idb = 서버 없는 정적 배포
+// 제때 AI 「내 앱」: 브라우저가 외부 AI(OpenAI·Anthropic)를 직접 부르지 않는다 — 로컬 안내만, AI 질문은 제때 AI 채팅에서
+const isJette = () => process.env.NEXT_PUBLIC_TARGET === 'jette';
 
 /** 챗봇에 보낼 현재 상태 요약 (원천 행 데이터는 보내지 않고 합계·건수·검증만) */
 function useContextText(active: string) {
@@ -42,13 +46,20 @@ function useContextText(active: string) {
   };
 }
 
-export default function Chat({ active, open, onOpenChange }: { active: string; open: boolean; onOpenChange: (v: boolean) => void }) {
+export default function Chat({ active, open, onOpenChange, onSettings }: { active: string; open: boolean; onOpenChange: (v: boolean) => void; onSettings?: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const ctx = useContextText(active);
   const box = useRef<HTMLDivElement>(null);
   const local = isLocalStore();
+  // 지금 쓰는 AI 표시용 (키 값은 받지 않음) — 2026-11-24 AI 도우미 설정 화면 추가
+  const [ai, setAi] = useState<{ provider: AiProvider; model: string; hasKey: boolean } | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    if (local) { const c = isJette() ? null : loadBrowserAi(); setAi(c?.apiKey ? { provider: c.provider, model: c.model, hasKey: true } : null); return; }
+    fetch(`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/ai-settings`, { cache: 'no-store' }).then((r) => r.json()).then((j) => setAi(j.hasKey ? j : null)).catch(() => setAi(null));
+  }, [open, local, active]);
 
   useEffect(() => {
     if (open) box.current?.scrollTo({ top: box.current.scrollHeight });
@@ -60,8 +71,19 @@ export default function Chat({ active, open, onOpenChange }: { active: string; o
     setMsgs([...next, { role: 'assistant', content: '' }]); setText(''); setBusy(true);
     try {
       if (local) {
-        const answer = localAssist(q.trim(), ctx());
-        setMsgs([...next, { role: 'assistant', content: answer }]);
+        // 정적 배포: 이 브라우저에 AI 키가 있으면 브라우저가 바로 부르고, 없으면 로컬 안내
+        const cfg = isJette() ? null : loadBrowserAi();
+        if (!cfg?.apiKey) {
+          const tail = isJette() ? '\n\n(제때 AI 내 앱에서는 이 화면이 외부 AI 를 부르지 않습니다 — 더 묻고 싶으면 제때 AI 채팅에서 물어보세요.)' : '\n\n(ChatGPT·Claude로 답하게 하려면 메뉴 「AI 도우미 설정」에서 API 키를 넣으세요.)';
+          setMsgs([...next, { role: 'assistant', content: localAssist(q.trim(), ctx()) + tail }]);
+          return;
+        }
+        let acc = '';
+        try {
+          await streamChat(cfg, [KNOWLEDGE, `[현재 상태]\n${ctx()}`], next, (t) => { acc += t; setMsgs([...next, { role: 'assistant', content: acc }]); box.current?.scrollTo({ top: box.current.scrollHeight }); }, { browser: true });
+        } catch (e) {
+          setMsgs([...next, { role: 'assistant', content: `${acc}\n⚠ ${(e as Error).message}\n(메뉴 「AI 도우미 설정」에서 키·모델을 확인하세요)\n\n—— 로컬 안내 ——\n${localAssist(q.trim(), ctx())}` }]);
+        }
         return;
       }
       const api = `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/chat`;
@@ -93,9 +115,10 @@ export default function Chat({ active, open, onOpenChange }: { active: string; o
       <div className="chathead">
         <div>
           <strong>AI 도우미</strong>
-          <span className="muted">{local ? ' · 로컬 안내' : ' · 지금 화면 검증·합계'}</span>
+          <span className="muted">{ai ? ` · ${PROVIDER_NAME[ai.provider].split(' ')[0]} ${ai.model}` : local ? ' · 로컬 안내' : ' · AI 키 없음'}</span>
         </div>
         <span className="grow" />
+        {onSettings && <button type="button" onClick={onSettings} title="AI 도우미 설정 (ChatGPT·Claude 키)">설정</button>}
         <button type="button" onClick={() => setMsgs([])} title="대화 초기화">새 대화</button>
         <button type="button" onClick={() => onOpenChange(false)} aria-label="닫기">×</button>
       </div>

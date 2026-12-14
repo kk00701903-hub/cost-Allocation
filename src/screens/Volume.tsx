@@ -171,7 +171,7 @@ export function M07() {
     tabs: [{ key: 'a', title: '산출재고', table: 'M07.actual', cols: C.M07 }, { key: 'b', title: '조정입력', table: 'M07.adj', cols: C.M07_ADJ, upload: true, edit: true }],
     conds: [{ label: '화주코드', k: 'sh', cols: ['화주코드', '화주명'] }, { label: '센터', k: 'ct', cols: ['보관센터', '보관센터명'] }, { label: '재고타입', k: 't', cols: ['재고타입'] }],
     gen: [{ label: '생성', run: async (app) => {
-      const out = computeStock(app.month, app.rows('M05.actual'), app.rows('M06.actual'), [...app.rows('M03.actual'), ...app.rows('M03.adj')], [...app.rows('M04.actual'), ...app.rows('M04.adj')], app.rows('M07.adj'), app.rows('M02.transport'), stamp(app.user), app.rows('M01.head'));
+      const out = computeStock(app.month, app.rows('M05.actual'), app.rows('M06.actual'), [...app.rows('M03.actual'), ...app.rows('M03.adj')], [...app.rows('M04.actual'), ...app.rows('M04.adj')], app.rows('M07.adj'), app.rows('M02.transport'), stamp(app.user), app.rows('M01.head'), app.rows('M00.product'));
       if (!out.length) return '기초재고·입고·배송 물동량이 없습니다.';
       await app.put('M07.actual', out, `산출재고 생성 ${out.length}행`, 'M07');
       return `산출재고 ${out.length.toLocaleString()}행`;

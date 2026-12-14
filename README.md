@@ -13,7 +13,7 @@ UI는 Salesforce Lightning Design System에 맞춘 글로벌 헤더·좌측 내�
 
 1. **흐름·설명·검증이 화면에 보임**: 월 마감 흐름(기준 → 물동량 → 원가 입력 → 배분 → 손익), 화면마다 설명·검증 패널, 앞 단계 변경 시 "다시 생성 필요".
 2. **배분 제외 기준**: 화주·거래처·부서·센터를 원가 종류·기간·사유와 함께 관리.
-3. **AI 도우미**: 현재 화면 검증·합계를 바탕으로 산식·다음 할 일·경고를 안내 (API 키 필요).
+3. **AI 도우미**: 현재 화면 검증·합계를 바탕으로 산식·다음 할 일·경고를 안내 (ChatGPT 또는 Claude API 키 필요 — 메뉴 「설정 › AI 도우미 설정」에서 입력).
 
 ## 실행
 
@@ -25,7 +25,7 @@ cd cost-Allocation
 npm install
 copy env-example.txt .env.local   # Windows
 # cp env-example.txt .env.local  # macOS / Linux
-# .env.local 에 ANTHROPIC_API_KEY 입력 (챗봇 사용 시)
+# AI 키는 화면 「설정 › AI 도우미 설정」에서 넣으면 됨 (.env.local 에 넣어도 됨)
 npm run build
 npm run start                     # http://localhost:3100
 ```
@@ -53,8 +53,13 @@ npm run start                     # http://localhost:3100
 
 | 키 | 설명 |
 |---|---|
-| `ANTHROPIC_API_KEY` | 챗봇용 Claude API 키 (서버 전용) |
+| `AI_PROVIDER` | `openai`(ChatGPT) 또는 `claude`. 비우면 키가 있는 쪽 |
+| `OPENAI_API_KEY` | ChatGPT(OpenAI) API 키 (서버 전용) |
+| `OPENAI_MODEL` | 기본 `gpt-5-mini` |
+| `ANTHROPIC_API_KEY` | Claude API 키 (서버 전용) |
 | `ANTHROPIC_MODEL` | 기본 `claude-sonnet-5-5` |
+
+> 「AI 도우미 설정」(CA-S01) 화면에서 저장한 값이 `.env.local` 보다 먼저 쓰입니다. 저장 위치는 저장 폴더의 `secret/ai.json`(브라우저로 키를 돌려보내지 않음). 정적 배포에서는 그 브라우저에만 저장됩니다.
 | `COST_ALLOC_STORAGE` | 데이터 저장 폴더 (기본: 프로젝트 `storage/`) |
 
 ## 데이터 저장
@@ -74,6 +79,7 @@ npm run start                     # http://localhost:3100
 | 화주별 노무비 추가배분 | JTPF040130 | 등급·낱개 가중치 |
 | 배분 제외 기준 | CA-X01 | 제외·미리보기 |
 | 작업 이력 | CA-LOG | 생성·저장·업로드 기록 |
+| AI 도우미 설정 | CA-S01 | ChatGPT/Claude 선택·API 키·모델·연결 테스트 |
 
 원천 연동이 없는 데이터는 **Excel Upload**(열 이름 매칭)로 올립니다. `양식 받기`로 열 이름을 받을 수 있습니다.
 

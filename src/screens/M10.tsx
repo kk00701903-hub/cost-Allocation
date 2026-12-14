@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Screen, { type Check } from '../ui/Screen';
 import Grid from '../ui/Grid';
 import { MonthCond, SelCond, TextCond, useConds, useEditable, useExcel, useUpload } from '../ui/common';
@@ -7,8 +7,9 @@ import { useApp } from '../lib/store';
 import type { Col, Row } from '../lib/types';
 import * as C from './cols';
 import { activeRules, dropSummary, partition } from '../lib/exclude';
-import { adjustRows, deptAdjust, deptAlloc, delivBasisFromM03, delivBasisFromTrips, routesFromTransfer, routesFromTrips, shipperAlloc, systemFromTrips, trunkPnl, uploadToInput, T_ITEMS, pools } from '../calc/trunk';
-import { amountsOf, deptCode, deptName, DEPTS } from '../lib/judge';
+import { adjustRows, deptAdjust, deptAlloc, delivBasisFromM03, delivBasisFromTrips, routesFromTransfer, routesFromTrips, shipperAlloc, systemFromTrips, trunkPnl, uploadFileRows, uploadToInput, T_ITEMS, pools } from '../calc/trunk';
+import { amountsOf, deptCode, deptName, DEPTS, masterKey } from '../lib/judge';
+import { exportRows, readTrips } from '../lib/excel';
 import { n, s, stamp, sum, sumCol, ymDash } from '../lib/util';
 
 const TABS = [
@@ -21,7 +22,8 @@ const EDITABLE = new Set(['input', 'deptadj', 'upload']);
 
 export default function M10() {
   const app = useApp();
-  const { month, user, trips, res, judge } = app;
+  const { month, user, trips, res, judge, setJudge } = app;
+  const tripFile = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState('shipper');
   const conds = useConds({ 화주: '', 이고구분: '' });
   const table = TABLE[tab];
@@ -38,7 +40,8 @@ export default function M10() {
     trips.forEach((t, i) => {
       if (res[i]?.v === '배송') return;
       out.push({ 배송일: t.date, 실행부서: t.dept, 관리화주ID: t.shipperId, 관리화주명: t.shipper, 상차지명: t.src, 하차지명: t.dst, 차량구분: t.carType,
-        매출액: t.sales, 간선비: sum(amountsOf(t)), 판정: res[i]?.v, 근거: res[i]?.why, 원가배부: alloc[t.dept] === false ? '제외' : '대상', '원본 배송구분': t.xlsKind, _warn: res[i]?.v === '확인필요' ? 1 : null });
+        매출액: t.sales, 간선비: sum(amountsOf(t)), 판정: res[i]?.v, 근거: res[i]?.why, 원가배부: alloc[t.dept] === false ? '제외' : '대상',
+        상차지권역: t.srcZone, 하차지권역: t.dstZone, 'SCE 권역구분': t.zone, '원본 배송구분': t.xlsKind, _key: masterKey(t), _warn: res[i]?.v === '확인필요' ? 1 : null });
     });
     return out;
   }, [tab, trips, res, alloc]);
@@ -110,6 +113,42 @@ export default function M10() {
     setChecked(new Set());
     app.say('간선비입력에 반영했습니다. 화주별 생성 → 부서별 생성을 다시 하세요.');
   });
+  // ---------- SCE 운행실적 → 권역판정 → 간선비 업로드 파일 (2026-12-10 추가) ----------
+  const importTrips = (f: File) => app.run('운행실적 올리기', async () => {
+    const { trips: t, month: m, sheet, dropped } = await readTrips(f, (x) => app.say(x));
+    if (!t.length) { app.say('공동물류 원가배분 대상(사업영역 유통물류사업·공동물류(네트워크)) 운행이 없습니다.'); return; }
+    const dn = Object.values(dropped).reduce((x, y) => x + y, 0);
+    if (dn) app.say(`사업영역이 공동물류 원가배분 대상이 아닌 ${dn.toLocaleString()}건은 뺐습니다: ${Object.entries(dropped).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(', ')}`);
+    if (m && m !== month && !window.confirm(`파일은 ${ymDash(m)} 운행입니다. 지금 기준월은 ${ymDash(month)}입니다.\n기준월을 ${ymDash(m)}로 바꾼 뒤 다시 올리는 것을 권합니다. 그래도 ${ymDash(month)}로 넣을까요?`)) return;
+    await app.setTrips(t, `${f.name} [${sheet}] ${t.length.toLocaleString()}건${dn ? ` (대상 외 ${dn.toLocaleString()}건 제외)` : ''}`);
+    app.say(`운행실적 ${t.length.toLocaleString()}건을 올렸습니다${dn ? `(대상 외 ${dn.toLocaleString()}건 제외)` : ''}. 운행 권역판정 탭에서 노란 행(확인필요)을 정한 뒤 간선비업로드 탭에서 [권역조정 계산]을 누르세요.`);
+    setTab('judge');
+  });
+  /** 판정 칸을 바꾸면 같은 화주·상차지·하차지 운행 전부에 적용(판정 마스터에 추가) */
+  const setVerdict = (r: Row, v: string) => {
+    if (!judge || (v !== '권역내' && v !== '권역간')) return;
+    const key = s(r._key); if (!key) return;
+    void setJudge({ ...judge, masterOverrides: { ...judge.masterOverrides, [key]: v } });
+    app.say(`판정 마스터: ${key.replace(/\|/g, ' · ')} → ${v} (같은 구간 운행 모두 적용)`);
+  };
+  const applySceZone = () => app.run('확인필요 → SCE 권역구분', async () => {
+    if (!trips || !judge) return;
+    const add: Record<string, '권역내' | '권역간'> = {};
+    trips.forEach((t, i) => { if (res[i]?.v === '확인필요' && (t.zone === '권역내' || t.zone === '권역간')) add[masterKey(t)] ??= t.zone; });
+    const n0 = Object.keys(add).length;
+    if (!n0) { app.say('SCE 권역구분으로 정할 확인필요 구간이 없습니다.'); return; }
+    const cnt = trips.filter((_, i) => res[i]?.v === '확인필요').length;
+    if (!window.confirm(`확인필요 운행 ${cnt}건(구간 ${n0}개)을 SCE 권역구분(상차지권역·하차지권역 비교) 값으로 정합니다.\n판정 마스터에 저장되어 다음 달에도 쓰입니다. 계속할까요?`)) return;
+    await setJudge({ ...judge, masterOverrides: { ...judge.masterOverrides, ...add } });
+    app.say(`확인필요 구간 ${n0}개를 SCE 권역구분으로 정했습니다.`);
+  });
+  const downloadUpload = () => {
+    const up = ed.rows;
+    if (!up.length) { app.say('간선비업로드 행이 없습니다. [권역조정 계산]을 먼저 하세요.'); return; }
+    exportRows(C.M10_UPLOAD_FILE, uploadFileRows(up), `${month}_간선비업로드.xlsx`, 'Sheet1');
+    app.say(`간선비 업로드 파일 ${up.length}행을 내려받았습니다.`);
+  };
+
   const sysFromTrips = () => app.run('SYSTEM 집계', async () => {
     if (!trips) return;
     const sys = systemFromTrips(trips, res, month);
@@ -157,6 +196,11 @@ export default function M10() {
     // 판정
     const pend = res.filter((x) => x.v === '확인필요').length;
     if (trips) c.push(pend ? { level: 'warn', title: `권역 판정 확인필요 ${pend}건`, detail: '운행 권역판정 탭에서 노란 행. 판정 마스터·배송센터를 보완하세요(간선비 권역조정 앱 S02와 같은 규칙).' } : { level: 'ok', title: '권역 판정 확인필요 0건' });
+    if (trips) {
+      const unk = new Map<string, number>();
+      trips.forEach((t, i) => { if (res[i]?.v === '권역내' && !deptCode(t.dept)) unk.set(t.dept, (unk.get(t.dept) ?? 0) + sum(amountsOf(t))); });
+      if (unk.size) c.push({ level: 'warn', title: `부서코드를 모르는 실행부서의 권역내 운행 ${unk.size}개 부서`, detail: `${[...unk].map(([d, v]) => `${d || '(빈 값)'} ${v.toLocaleString()}`).join(', ')} — 간선비업로드 행에 들어가지 않습니다. 부서코드 표(judge.ts DEPTS)에 추가가 필요합니다.` });
+    }
     const off = DEPTS.filter((d) => alloc[d.name] === false).map((d) => `${d.code} ${d.name}`);
     if (off.length) c.push({ level: 'info', title: '원가배부(권역조정) 제외 팀', detail: `${off.join(', ')} — 이 팀의 권역내 판정 운행은 권역간 풀에 남습니다.` });
     const offUp = input.filter((r) => s(r.생성구분) === 'EXCEL' && alloc[deptName(n(r.부서))] === false);
@@ -182,6 +226,9 @@ export default function M10() {
         { label: '권역조정\n계산', onClick: calcAdjust, tabs: ['upload'], added: true, title: '운행 판정에서 권역내로 나온 간선 금액을 팀별 권역간→권역내 조정 행으로' },
         { label: '선택 행\n입력 반영', onClick: applyUpload, tabs: ['upload'], added: true },
         { label: 'SYSTEM\n운행집계', onClick: sysFromTrips, tabs: ['input'], added: true, title: '운행실적 간선 운행으로 SYSTEM 행 다시 만들기' },
+        { label: '운행실적\n올리기', onClick: () => tripFile.current?.click(), tabs: ['judge', 'upload'], added: true, title: 'SCE 화주별 운행실적관리에서 내려받은 엑셀·CSV' },
+        { label: '확인필요\nSCE권역 적용', onClick: applySceZone, tabs: ['judge'], added: true, title: '확인필요 운행을 SCE 권역구분(상차지권역·하차지권역) 값으로 정하기' },
+        { label: '업로드 파일\n내려받기', onClick: downloadUpload, tabs: ['upload'], added: true, title: '종합정보 간선비 업로드 양식(실적년월·부서·비용구분·이고구분·금액 5열)' },
       ]}
       onQuery={() => { ed.reset(); app.say('1개의 테이블이 조회되었습니다.'); }}
       onNew={isEdit && tab !== 'upload' ? () => ed.add(tab === 'input' ? { 실적월: `${ymDash(month)}-01`, 비용구분: '간선비', 이고구분: '권역간', 생성구분: 'EXCEL' } : { 기준월: `${ymDash(month)}-01`, 화주: '9005', 화주명: '3PL공통', 부문: '3PL부문', 사업영역: '12213', 중구분: 'K21', 배분여부: 'N' }) : undefined}
@@ -194,8 +241,9 @@ export default function M10() {
       help={<Help />}
     >
       <Grid cols={COLS[tab]} rows={rows} onView={xl.onView} check={isEdit} checked={checked} onCheck={setChecked}
-        onEdit={isEdit ? (r, k, v) => ed.edit(r, k, v) : undefined}
-        empty={tab === 'judge' && !trips ? '운행실적이 없습니다. 배송비 배분 조회 › 운송비 SCE I/F에서 가져오세요.' : undefined} />
+        onEdit={isEdit ? (r, k, v) => ed.edit(r, k, v) : tab === 'judge' ? (r, k, v) => { if (k === '판정') setVerdict(r, s(v)); } : undefined}
+        empty={tab === 'judge' && !trips ? '운행실적이 없습니다. [운행실적 올리기]로 SCE 화주별 운행실적 파일(엑셀·CSV)을 올리세요.' : undefined} />
+      <input ref={tripFile} type="file" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importTrips(f); }} />
     </Screen>
   );
 }
@@ -220,6 +268,14 @@ function Help() {
       <p>배분 제외 기준의 화주는 배분 대상에서 빠지고(금액은 다른 화주로), 부서·센터는 간선비입력에서 빠진다. 팀별 원가배부(권역조정) 제외는 같은 메뉴의 팀 설정에서.</p>
       <h4>운행 권역판정 탭(신규)</h4>
       <p>R1 배송센터 → R2 판정 마스터 → R3 상차지=하차지 → R4 매출&gt;0 → R5 3PL공통 허브 → 확인필요. 노란 행이 확인필요.</p>
+      <h4>SCE 운행실적으로 간선비 업로드 파일 만들기</h4>
+      <ol>
+        <li>SCE 「화주별 운행실적관리」에서 그 달 운행을 엑셀 또는 CSV로 내려받는다.</li>
+        <li>운행 권역판정 탭 [운행실적 올리기] → 파일 선택. 배송센터 출발 운행은 배송이라 빠지고 간선 운행만 보인다.</li>
+        <li>노란 행(확인필요)의 판정 칸을 눌러 권역내·권역간을 고른다. 같은 화주·상차지·하차지 운행 전부에 적용되고 다음 달에도 기억한다. SCE가 계산한 권역구분(상차지권역·하차지권역 비교)을 그대로 쓰려면 [확인필요 SCE권역 적용].</li>
+        <li>간선비업로드 탭 [권역조정 계산] → 팀마다 권역간(−)·권역내(+) 한 쌍. [업로드 파일 내려받기]로 종합정보 간선비 업로드에 올릴 엑셀을 받는다.</li>
+      </ol>
+      <p>주의: SCE 권역구분은 주소 권역만 비교한 값이라, 판정 마스터(업무 규칙)와 다를 수 있다(9월: 간선 711건 중 311건 다름).</p>
     </div>
   );
 }

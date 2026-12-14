@@ -75,7 +75,12 @@ export function transferFromDelivery(m03: readonly Row[], heads: readonly Row[],
  *  - 산출재고 = 위 네 값을 낱개로 바꿔 더한 뒤 포장(몫)·낱개(나머지)로 나눈다.
  * 일별로 굴려 일평균재고(EA)도 같이 낸다(보관비 물동량에 씀).
  */
-export function computeStock(ym: string, m05: readonly Row[], m06: readonly Row[], m03: readonly Row[], _m04: readonly Row[], adj: readonly Row[], centers: readonly Row[], stamp: string, heads: readonly Row[] = []): Row[] {
+export function computeStock(ym: string, m05: readonly Row[], m06: readonly Row[], m03: readonly Row[], _m04: readonly Row[], adj: readonly Row[], centers: readonly Row[], stamp: string, heads: readonly Row[] = [], master: readonly Row[] = []): Row[] {
+  // 종합정보 산출재고 프로시저(BCKNL_CL_STOCKSUMMARY_NEW)는 BC_KNL_CL_OWNERCOST(KEEP_GUBUN='Y')·제품 뷰와 조인한다 (2026-12-11 9월 대사로 확인)
+  //  - 고객사 관리 보관여부 N 화주는 산출재고에 없다 (9월 1762 미트벨리 7행)
+  //  - 제품 마스터를 올렸으면 자기 화주·공통 제품(9006)에 없는 제품은 없다 (9월 1762·2482·3773·4009·4032 의 7행)
+  const noKeep = new Set(heads.filter((h) => s(h.보관여부) === 'N').map((h) => s(h.화주코드)));
+  const inMaster = masterLookup(master);
   const nameOf = new Map(centers.map((c) => [s(c.배송센터), s(c.배송센터명)]));
   const mainOf = new Map(heads.filter((h) => s(h.메인센터)).map((h) => [s(h.화주코드), s(h.메인센터)]));
   // 재고 단위 = 화주 × 센터 × 제품 (재고타입은 나누지 않음). 종합정보도 한 제품에 한 행만 두고 보관·C/D 수량을 합친다(9월 43개 제품 확인).
@@ -118,6 +123,8 @@ export function computeStock(ym: string, m05: readonly Row[], m06: readonly Row[
   }
   const out: Row[] = [];
   for (const a of map.values()) {
+    if (noKeep.has(s(a.base.화주코드))) continue;
+    if (master.length && inMaster.knows(s(a.base.화주코드)) && !inMaster(s(a.base.화주코드), s(a.base.제품코드))) continue;
     let stock = a.open, area = 0;
     for (let d = 0; d < days; d++) { stock += a.inb[d] - a.out[d] + a.adj[d]; area += stock; }
     const c = split2(stock, a.per);
@@ -125,6 +132,54 @@ export function computeStock(ym: string, m05: readonly Row[], m06: readonly Row[
       '조정량 포장': a.raw[6], '조정량 낱개': a.raw[7], '산출재고 포장': c.포장, '산출재고 낱개': c.낱개, 산출재고EA: stock, 일평균재고EA: area / days, 재고EA합: area, 이력: stamp });
   }
   return out.sort((a, b) => s(a.화주코드).localeCompare(s(b.화주코드)) || s(a.제품코드).localeCompare(s(b.제품코드)));
+}
+
+/**
+ * 제품 마스터(종합정보 제품 뷰, CSV: OWNERID·ITEMID·ITEMTEMPFLAG_NAME·SALE_ITEMCBM …)를 제품 속성에 덧씌운다 (2026-12-11)
+ *  - 온도: 마스터 값(냉동·냉장·상온·냉동냉장). 원천에는 온도가 없어 마스터가 유일한 출처
+ *  - 단위CBM: 배송·기초재고 등 그 달 원천 값을 먼저 쓰고, 없을 때만 마스터 값(마스터는 지금 값이라 9월과 다른 제품이 있음)
+ *  - 화주 자기 행이 없으면 공통 제품(다른 화주 코드로 등록된 같은 ITEMID — 예: 9006 유통2 52,123개)을 쓴다.
+ *    9월 원천 제품 중 자기 화주 행이 없던 31,287행 전부가 9006 에 있었음(산출재고 프로시저도 JT_SCE_ILCOMMONITEM_V 를 조인).
+ *    다른(공통이 아닌) 화주에만 있는 제품은 종합정보처럼 없는 제품으로 본다(masterLookup).
+ *  - 마스터를 올렸는데 자기·공통 어디에도 없는 제품은 missing 표시 → 보관비 물동량에서 뺀다(뷰가 제품 마스터와 조인하므로).
+ *    단 마스터에 그 화주 행이 하나도 없으면(마스터를 덜 받음) 빼지 않는다
+ *  - 마스터를 안 올렸으면 보관비 계산에서 제품코드 규칙으로 온도 추정(tempFromCode): 영문 2자 + 숫자 1(상온)·3(냉동)·4(냉장) (CC1… 상온 6,851/6,873, CC3… 냉동 7,415/7,450, CC4… 냉장 3,217/3,298)
+ *  9월 대사: 보관 CBM 일치 화주 20 → (자기 화주 행만) 70 → (공통 제품·없는 제품 제외까지) 160 / 211
+ */
+const CODE_TEMP: Record<string, string> = { '1': '상온', '3': '냉동', '4': '냉장' };
+/** 제품 마스터 찾기: 자기 화주 행 → 없으면 공통 화주(제품이 가장 많은 화주, 9월 9006 유통2) 행. 다른 화주 행은 쓰지 않는다
+ *  (9월: 1762 의 11004141 은 4032 에만, 2548-1-20 은 2548 에만 있어 종합정보 산출재고·보관비에서 빠짐) */
+export function masterLookup(master: readonly Row[]) {
+  const own = new Map<string, Row>();
+  const size = new Map<string, number>();
+  for (const p of master) {
+    const o = s(p.OWNERID ?? p.화주코드).trim(), it = s(p.ITEMID ?? p.제품코드).trim();
+    if (!it) continue;
+    own.set(`${o}|${it}`, p); size.set(o, (size.get(o) ?? 0) + 1);
+  }
+  const common = [...size].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+  const find = (owner: string, item: string): Row | undefined => own.get(`${owner.trim()}|${item.trim()}`) ?? (common ? own.get(`${common}|${item.trim()}`) : undefined);
+  /** 마스터에 그 화주 행이 하나라도 있는가 — 없으면 마스터를 덜 받은 것이므로 '없는 제품'으로 빼지 않는다(9월 받은 마스터에 3987·3471·3076 등 행 없음) */
+  const knows = (owner: string) => size.has(owner.trim());
+  return Object.assign(find, { knows });
+}
+export function tempFromCode(item: string) {
+  const m = /^(?:CC|TT|QQ|JM|ZN)(\d)/.exec(item.trim());
+  return m ? CODE_TEMP[m[1]] ?? '' : '';
+}
+export function applyProductMaster(prod: Map<string, { cbm: number; temp: string; missing?: boolean }>, master: readonly Row[]) {
+  const find = masterLookup(master);
+  const tempOf = (p?: Row) => { const t = s(p?.ITEMTEMPFLAG_NAME ?? p?.온도); return t && t !== 'null' ? t : ''; };
+  for (const [k, old] of prod) {
+    const [o, it0] = k.split('|'); const it = (it0 ?? '').trim();
+    const p = find(o, it);
+    if (!p) { if (find.knows(o)) prod.set(k, { ...old, missing: true }); continue; } // 마스터(자기·공통)에 없는 제품은 종합정보 보관비 뷰에서 빠진다(9월 1762·2482·3773·4009 의 -0.1~-0.3 CBM 행)
+    const c = n(p.SALE_ITEMCBM ?? p.단위CBM);
+    prod.set(k, { cbm: old.cbm || c, temp: tempOf(p) || old.temp || tempFromCode(it) });
+  }
+  // 원천에 없던 자기 화주 마스터 행도 넣어 둔다(다른 계산에서 찾을 수 있게)
+  for (const p of master) { const k = `${s(p.OWNERID ?? p.화주코드).trim()}|${s(p.ITEMID ?? p.제품코드).trim()}`; if (!prod.has(k)) prod.set(k, { cbm: n(p.SALE_ITEMCBM ?? p.단위CBM), temp: tempOf(p) }); }
+  return prod;
 }
 
 /** 제품 속성(단위CBM, 온도) — 배송/기초재고/이고 업로드에서 모은다 */

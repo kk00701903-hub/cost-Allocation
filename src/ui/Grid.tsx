@@ -146,8 +146,18 @@ export default function Grid({ cols, rows, check, checked, onCheck, onEdit, onPi
       </tr>
     ) : null;
 
+  const emptyMsg = empty ?? '조회된 데이터가 없습니다';
+
   return (
-    <div className="grid" ref={box} onScroll={(e) => setTop((e.target as HTMLDivElement).scrollTop)}>
+    <div className={`grid ${view.length === 0 ? 'is-empty' : ''}`} ref={box} onScroll={(e) => setTop((e.target as HTMLDivElement).scrollTop)}>
+      {view.length === 0 && (
+        <div className="g-empty-overlay" aria-live="polite">
+          <div className="g-empty">
+            <strong>{emptyMsg}</strong>
+            {!empty && <span>조건을 바꾸거나 조회·생성을 실행하세요</span>}
+          </div>
+        </div>
+      )}
       <table style={{ width: tableW }}>
         <colgroup>
           <col style={{ width: rnW }} />
@@ -299,16 +309,6 @@ export default function Grid({ cols, rows, check, checked, onCheck, onEdit, onPi
             );
           })}
           {spacer(Math.max(0, (view.length - first - slice.length) * RH), 'sp-bot')}
-          {view.length === 0 && (
-            <tr>
-              <td colSpan={colCount} className="emptyrow">
-                <div className="g-empty">
-                  <strong>{empty ?? '조회된 데이터가 없습니다'}</strong>
-                  <span>조건을 바꾸거나 조회·생성을 실행하세요</span>
-                </div>
-              </td>
-            </tr>
-          )}
         </tbody>
         <tfoot>
           <tr>
