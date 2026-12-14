@@ -10,7 +10,7 @@ import { DEFAULT_MODEL, MODEL_HINTS, PROVIDER_NAME, loadBrowserAi, maskKey, save
  *  - 로컬 서버로 띄웠을 때: 서버 PC 저장 폴더 secret/ai.json 에 저장. 화면에는 가린 키만 다시 보인다.
  *  - 정적 배포(서버 없음)일 때: 이 브라우저에만 저장되고, 브라우저가 AI 서비스로 바로 요청한다.
  */
-const isStatic = () => (process.env.NEXT_PUBLIC_STORAGE || 'server') === 'local';
+const isStatic = () => (process.env.NEXT_PUBLIC_STORAGE || 'server') !== 'server';
 const api = () => `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/ai-settings`;
 type Status = { provider: AiProvider; model: string; hasKey: boolean; keyMasked: string; source: 'settings' | 'env' | 'none' | 'browser' };
 

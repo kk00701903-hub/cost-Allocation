@@ -1,0 +1,63 @@
+name: 제때 AI 내 앱 배포
+
+# main 에 올라가면(또는 Actions 에서 수동 실행) 정적 빌드(npm run build:jette)를 만들어
+# 제때 AI 「앱 배포(호스팅 중계)」 의 이 앱에 새 버전으로 올린다. 올린 버전은 「배포 요청」 으로 들어가고 마스터가 승인해야 열린다.
+#
+# 저장소 Settings › Secrets and variables › Actions 에 넣을 값 (셋 중 하나라도 없으면 배포 단계는 건너뜀 — 실패 아님)
+#   Secrets   JETTE_HOSTING_KEY   제때 AI › 앱 배포 › 내 앱 › 이 앱 상세 › 「CI 배포 키」 에서 만든 키 (jhd_…)
+#   Variables JETTE_HOSTING_URL   제때 AI 주소 (예: https://jette-ai.core4i.com)
+#             JETTE_HOSTING_SLUG  이 앱 주소 이름 (예: cost-alloc)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:jette
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jette-site
+          path: dist-jette.zip
+          retention-days: 14
+
+  deploy-hosting:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      JETTE_HOSTING_URL: ${{ vars.JETTE_HOSTING_URL }}
+      JETTE_HOSTING_SLUG: ${{ vars.JETTE_HOSTING_SLUG }}
+      JETTE_HOSTING_KEY: ${{ secrets.JETTE_HOSTING_KEY }}
+      COMMIT_MSG: ${{ github.event.head_commit.message || 'Actions 수동 실행' }}
+    steps:
+      - name: 설정 확인
+        id: cfg
+        run: |
+          if [ -z "$JETTE_HOSTING_URL" ] || [ -z "$JETTE_HOSTING_SLUG" ] || [ -z "$JETTE_HOSTING_KEY" ]; then
+            echo "제때 호스팅 설정(JETTE_HOSTING_URL · JETTE_HOSTING_SLUG · JETTE_HOSTING_KEY)이 없어 배포를 건너뜁니다"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.cfg.outputs.skip != '1'
+        uses: actions/download-artifact@v4
+        with:
+          name: jette-site
+      - name: 제때 호스팅에 올리기(배포 요청)
+        if: steps.cfg.outputs.skip != '1'
+        run: |
+          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST "$JETTE_HOSTING_URL/api/ext/hosting/$JETTE_HOSTING_SLUG/versions" \
+            -H "Authorization: Bearer $JETTE_HOSTING_KEY" \
+            -F "file=@dist-jette.zip;type=application/zip" \
+            --form-string "note=$(printf '%s' "$COMMIT_MSG" | head -c 180)" \
+            --form-string "commit=$GITHUB_SHA")
+          cat resp.json; echo
+          if [ "$code" -ge 300 ]; then echo "제때 호스팅이 받지 않았습니다(HTTP $code) — 위 응답의 점검 결과를 보세요"; exit 1; fi

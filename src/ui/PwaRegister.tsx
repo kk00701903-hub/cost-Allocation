@@ -21,6 +21,11 @@ function isIos() {
 
 function registerSw() {
   if (!('serviceWorker' in navigator)) return;
+  // 제때 AI 「내 앱」: 호스팅이 사내 접속 확인·버전 반영(1분)을 맡으므로 오프라인 캐시(SW)를 쓰지 않고, 예전에 깔린 SW 는 지운다
+  if (process.env.NEXT_PUBLIC_PWA === 'off') {
+    navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+    return;
+  }
   const base = process.env.NEXT_PUBLIC_BASE_PATH || '';
   navigator.serviceWorker
     .register(`${base}/sw.js`, { scope: `${base}/`, updateViaCache: 'none' })
@@ -70,7 +75,7 @@ export default function PwaRegister() {
     };
   }, []);
 
-  if (installed) return null;
+  if (installed || process.env.NEXT_PUBLIC_PWA === 'off') return null;
 
   if (deferred) {
     return (

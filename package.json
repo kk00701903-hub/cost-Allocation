@@ -9,6 +9,7 @@
     "icons": "node scripts/gen-icons.mjs",
     "build:pages": "npm run icons && node scripts/build-pages.mjs",
     "deploy:cf": "npm run build:pages && npx wrangler pages deploy out --project-name=cost-alloc",
+    "build:jette": "node scripts/build-jette.mjs",
     "start": "next start -p 3100",
     "lint": "tsc --noEmit",
     "test": "vitest run",

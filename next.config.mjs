@@ -18,6 +18,8 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
     NEXT_PUBLIC_STORAGE: process.env.NEXT_PUBLIC_STORAGE || (isStatic ? 'local' : 'server'),
+    NEXT_PUBLIC_PWA: process.env.NEXT_PUBLIC_PWA || 'on',
+    NEXT_PUBLIC_TARGET: process.env.NEXT_PUBLIC_TARGET || '',
   },
 };
 

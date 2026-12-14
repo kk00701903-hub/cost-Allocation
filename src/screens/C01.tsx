@@ -71,6 +71,7 @@ export default function C01() {
     await save(pasteMonth, { [pasteKind]: rows }, `${f.name}(${KINDS.find((x) => x.k === pasteKind)?.name} ${rows.length}행)`, true, { [pasteKind]: raw });
   });
   const makeReport = () => app.run('결과 보고서 만들기', async () => {
+    if ((process.env.NEXT_PUBLIC_STORAGE || 'server') !== 'server') { app.say('보고서 만들기는 서버판(로컬 패키지·사내 서버)에서만 됩니다 — 이 화면은 서버 없는 정적 배포입니다.'); return; }
     const r = await fetch(`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/tools/report`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ month: la }) }).catch(() => null);
     if (!r) { app.say('보고서 만들기는 로컬 패키지(원가배분_로컬)에서만 됩니다.'); return; }
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; message?: string; file?: string; notes?: string[]; template?: string };
